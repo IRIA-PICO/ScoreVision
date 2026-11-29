@@ -48,7 +48,7 @@
       <section class="camara" id="camara" aria-label="ScoreVision Touch" hidden>
         <div class="camara-info">
           <h2>ScoreVision Touch</h2>
-          <p>Elige arriba una canción, imprime esa misma partitura y coloca el móvil fijo sobre ella. Pon una pegatina azul en la punta del dedo.</p>
+          <p>Elige arriba una canción, imprime esa misma partitura y enfócala con el móvil. Pon una pegatina azul en la punta del dedo.</p>
         </div>
         <div class="camara-marco" id="camara-marco">
           <video id="video-camara" autoplay muted playsinline></video>
@@ -57,13 +57,14 @@
         <p id="camara-estado" class="camara-estado" role="status" aria-live="polite">Pulsa Encender cámara para empezar.</p>
         <div class="camara-botones">
           <button type="button" id="encender-camara" class="boton-camara">Encender cámara</button>
+          <button type="button" id="sonido-camara" class="boton-camara secundario" hidden>Probar sonido</button>
           <button type="button" id="color-camara" class="boton-camara secundario" hidden>Ajustar color azul</button>
-          <button type="button" id="recalibrar-camara" class="boton-camara secundario" hidden>Marcar 4 puntos otra vez</button>
+          <button type="button" id="recalibrar-camara" class="boton-camara secundario" hidden>Marcar 4 puntos a mano</button>
           <button type="button" id="apagar-camara" class="boton-camara secundario" hidden>Apagar cámara</button>
         </div>
         <label class="camara-check"><input type="checkbox" id="mostrar-mascara"> Ver máscara azul (para comprobar el detector)</label>
         <canvas id="mascara-camara" hidden></canvas>
-        <p class="camara-ayuda">Calibración: toca los extremos de la <strong>primera línea superior</strong> y de la <strong>última línea inferior</strong> de los pentagramas; no son las cuatro esquinas del papel. Puedes marcarlos en cualquier orden. La hoja tiene que verse derecha y sin la mano delante.</p>
+        <p class="camara-ayuda">La cámara busca sola los pentagramas: enseña la partitura entera y derecha, con buena luz. Si no la encuentra, márcala a mano tocando los extremos de la <strong>línea más alta</strong> y de la <strong>línea más baja</strong>, en cualquier orden.</p>
       </section>
       <p class="ayuda" id="ayuda"></p>
       <div class="comparador" id="comparador" hidden>

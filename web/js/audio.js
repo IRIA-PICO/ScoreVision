@@ -99,8 +99,19 @@ const Sinte = (() => {
     if (ctx && ctx.state !== "running" && ctx.state !== "closed") ctx.resume().catch(() => {});
   }
 
-  ["pointerdown", "touchend", "click"].forEach((tipo) =>
-    document.addEventListener(tipo, despertar, { capture: true, passive: true }));
+  let desbloqueado = false;
+  function desbloquear() {
+    despertar();
+    if (!ctx || desbloqueado) return;
+    const vacio = ctx.createBufferSource();
+    vacio.buffer = ctx.createBuffer(1, 1, 22050);
+    vacio.connect(ctx.destination);
+    vacio.start(0);
+    desbloqueado = true;
+  }
+
+  ["touchend", "click"].forEach((tipo) =>
+    document.addEventListener(tipo, desbloquear, { passive: true }));
 
   const midiAFrecuencia = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
@@ -162,5 +173,6 @@ const Sinte = (() => {
     get instrumento() { return instrumento; },
     set instrumento(nombre) { if (INSTRUMENTOS[nombre]) instrumento = nombre; },
     get reloj() { return ctx ? ctx.currentTime : 0; },
+    get estado() { return ctx ? ctx.state : "sin iniciar"; },
   };
 })();

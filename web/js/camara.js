@@ -16,9 +16,12 @@ const ScoreVisionCamara = (() => {
   const mascaraCanvas = document.querySelector("#mascara-camara");
   const marco = document.querySelector("#camara-marco");
   const colorBoton = document.querySelector("#color-camara");
+  const sonidoBoton = document.querySelector("#sonido-camara");
 
   const captura = document.createElement("canvas");
   const ctxCaptura = captura.getContext("2d", { willReadFrequently: true });
+  const capturaHoja = document.createElement("canvas");
+  const ctxHoja = capturaHoja.getContext("2d", { willReadFrequently: true });
   const nombresEsquinas = ["arriba izquierda", "arriba derecha", "abajo derecha", "abajo izquierda"];
 
   let cancion = null;
@@ -43,6 +46,9 @@ const ScoreVisionCamara = (() => {
   let notaCerca = null;
   let rango = { min: [90, 85, 55], max: [130, 255, 255] };
   let aprendiendoColor = false;
+  let manual = false;
+  let ultimaBusqueda = 0;
+  let ultimoEncaje = 0;
 
   function mensaje(texto) {
     estadoTexto.textContent = texto;
@@ -88,7 +94,7 @@ const ScoreVisionCamara = (() => {
     tocar = reproducirNota;
     colorDe = funcionColor;
     camara.hidden = false;
-    if (!flujo) mensaje("Pulsa Encender cámara. Después marca 4 puntos sobre los extremos de los pentagramas.");
+    if (!flujo) mensaje("Pulsa Encender cámara y enseña la partitura entera.");
   }
 
   function ocultar() {
@@ -142,8 +148,8 @@ const ScoreVisionCamara = (() => {
       opencv = await cargarOpenCV();
       if (abierto) {
         colorBoton.hidden = false;
-        if (puntos.length === 4) calibrar();
-        else mensaje("OpenCV listo. Marca el punto " + (puntos.length + 1) + "/4: " + nombresEsquinas[puntos.length] + ".");
+        sonidoBoton.hidden = false;
+        reiniciarCalibracion();
       }
     } catch (error) {
       console.error("ScoreVision cámara:", error);
@@ -182,6 +188,7 @@ const ScoreVisionCamara = (() => {
     pararBoton.hidden = true;
     repetirBoton.hidden = true;
     colorBoton.hidden = true;
+    sonidoBoton.hidden = true;
     aprendiendoColor = false;
     puntos = [];
     marcador = null;
@@ -199,8 +206,10 @@ const ScoreVisionCamara = (() => {
     candidato = ultima = notaCerca = null;
     fueraDesde = 0;
     liberarH();
-    repetirBoton.hidden = true;
-    if (opencv) mensaje("Marca el punto 1/4: " + nombresEsquinas[0] + ".");
+    ultimoEncaje = 0;
+    repetirBoton.hidden = !(opencv && flujo);
+    repetirBoton.textContent = manual ? "Volver a automático" : "Marcar 4 puntos a mano";
+    if (opencv) pedirPasoActual();
   }
 
   function transformar(p, matriz) {
@@ -223,6 +232,124 @@ const ScoreVisionCamara = (() => {
     return [arribaIzq, arribaDer, abajoDer, abajoIzq];
   }
 
+  function guardarHomografia(directa, inversa) {
+    liberarH();
+    H = directa;        // vídeo -> partitura
+    Hinv = inversa;     // partitura -> vídeo
+    notasEnVideo = cancion.notas.filter(n => !n.silencio).map(n => ({
+      nota: n, posicion: transformar([n.cx, n.cy], Hinv)
+    }));
+  }
+
+  // Cada pentagrama queda como una franja: umbral, apertura horizontal y cierre vertical.
+  function buscarPentagramas() {
+    const cv = opencv;
+    capturaHoja.width = Math.min(960, video.videoWidth);
+    capturaHoja.height = Math.round(capturaHoja.width * video.videoHeight / video.videoWidth);
+    ctxHoja.drawImage(video, 0, 0, capturaHoja.width, capturaHoja.height);
+    const lado = Math.max(capturaHoja.width, capturaHoja.height);
+    const rgba = cv.imread(capturaHoja);
+    const gris = new cv.Mat();
+    const binaria = new cv.Mat();
+    const contornos = new cv.MatVector();
+    const jerarquia = new cv.Mat();
+    const nucleo = (ancho, alto) => cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(ancho, alto));
+    const engordar = nucleo(1, 3);
+    const horizontal = nucleo(Math.round(lado / 45), 1);
+    const unir = nucleo(Math.round(lado / 60), Math.round(lado / 55));
+    const proporcion = 4 * cancion.dist_media / (cancion.marco[1][0] - cancion.marco[0][0]);
+    try {
+      cv.cvtColor(rgba, gris, cv.COLOR_RGBA2GRAY);
+      cv.adaptiveThreshold(gris, binaria, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 31, 12);
+      cv.dilate(binaria, binaria, engordar);
+      cv.morphologyEx(binaria, binaria, cv.MORPH_OPEN, horizontal);
+      cv.morphologyEx(binaria, binaria, cv.MORPH_CLOSE, unir);
+      cv.findContours(binaria, contornos, jerarquia, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_NONE);
+
+      const franjas = [];
+      for (let i = 0; i < contornos.size(); i++) {
+        const c = contornos.get(i);
+        try {
+          const caja = cv.boundingRect(c);
+          if (caja.width < capturaHoja.width * 0.3 || caja.height > caja.width * 0.35) continue;
+          const datos = c.data32S;
+          // Las esquinas salen de las columnas de los extremos, donde no llegan las barras de las notas.
+          const margen = Math.max(3, caja.width * 0.012);
+          const lateral = (cercaDe) => {
+            let arriba = null;
+            let abajo = null;
+            for (let j = 0; j < datos.length; j += 2) {
+              if (Math.abs(datos[j] - cercaDe) > margen) continue;
+              const y = datos[j + 1];
+              if (arriba === null || y < arriba) arriba = y;
+              if (abajo === null || y > abajo) abajo = y;
+            }
+            return [arriba, abajo];
+          };
+          const x0 = caja.x;
+          const x1 = caja.x + caja.width - 1;
+          const [arribaIzq, abajoIzq] = lateral(x0);
+          const [arribaDer, abajoDer] = lateral(x1);
+          const alto = (abajoIzq - arribaIzq + abajoDer - arribaDer) / 2;
+          // Una raya suelta (el borde del papel) es demasiado fina para ser un pentagrama.
+          if (alto < caja.width * proporcion * 0.5 || alto > caja.width * proporcion * 1.8) continue;
+          franjas.push({
+            esquinas: [[x0, arribaIzq], [x1, arribaDer], [x1, abajoDer], [x0, abajoIzq]],
+            ancho: Math.hypot(x1 - x0, arribaDer - arribaIzq),
+            y: (arribaIzq + arribaDer + abajoDer + abajoIzq) / 4
+          });
+        } finally { c.delete(); }
+      }
+      const mayor = Math.max(0, ...franjas.map(f => f.ancho));
+      const escala = video.videoWidth / capturaHoja.width;
+      return franjas
+        .filter(f => f.ancho > mayor * 0.75)
+        .sort((a, b) => a.y - b.y)
+        .map(f => f.esquinas.map(([x, y]) => [x * escala, y * escala]));
+    } finally {
+      rgba.delete(); gris.delete(); binaria.delete(); contornos.delete(); jerarquia.delete();
+      engordar.delete(); horizontal.delete(); unir.delete();
+    }
+  }
+
+  // Empareja las franjas con los pentagramas de la canción y solo acepta el encaje si cuadra.
+  function calibrarSolo(ahora) {
+    const cv = opencv;
+    const franjas = buscarPentagramas();
+    if (franjas.length !== cancion.pentagramas.length) return false;
+    const izquierda = (cancion.marco[0][0] + cancion.marco[3][0]) / 2;
+    const derecha = (cancion.marco[1][0] + cancion.marco[2][0]) / 2;
+    const enHoja = cancion.pentagramas.map(lineas => [
+      [izquierda, lineas[0]], [derecha, lineas[0]], [derecha, lineas[4]], [izquierda, lineas[4]]
+    ]).flat();
+    const enCamara = franjas.flat();
+    const origen = cv.matFromArray(enCamara.length, 1, cv.CV_32FC2, enCamara.flat());
+    const destino = cv.matFromArray(enHoja.length, 1, cv.CV_32FC2, enHoja.flat());
+    let directa = null;
+    let inversa = null;
+    try {
+      directa = cv.findHomography(origen, destino);
+      inversa = cv.findHomography(destino, origen);
+      if (directa.empty() || inversa.empty()) return false;
+      const error = Math.max(...enCamara.map((p, i) => {
+        const [x, y] = transformar(p, directa);
+        return Math.hypot(x - enHoja[i][0], y - enHoja[i][1]);
+      }));
+      if (!(error < cancion.dist_media * 0.9)) return false;
+      const primera = !H;
+      guardarHomografia(directa, inversa);
+      directa = inversa = null;
+      ultimoEncaje = ahora;
+      if (primera && !aprendiendoColor) pedirPasoActual();
+      return true;
+    } finally {
+      origen.delete();
+      destino.delete();
+      if (directa) directa.delete();
+      if (inversa) inversa.delete();
+    }
+  }
+
   function calibrar() {
     if (!opencv) { mensaje("OpenCV todavía se está cargando."); return; }
     const cv = opencv;
@@ -230,14 +357,11 @@ const ScoreVisionCamara = (() => {
     const origen = cv.matFromArray(4, 1, cv.CV_32FC2, puntos.flat());
     const destino = cv.matFromArray(4, 1, cv.CV_32FC2, cancion.marco.flat());
     try {
-      liberarH();
-      H = cv.getPerspectiveTransform(origen, destino); // vídeo -> partitura
-      Hinv = cv.getPerspectiveTransform(destino, origen); // partitura -> vídeo
-      notasEnVideo = cancion.notas.filter(n => !n.silencio).map(n => ({
-        nota: n, posicion: transformar([n.cx, n.cy], Hinv)
-      }));
-      repetirBoton.hidden = false;
-      mensaje("¡Calibrado! Acerca la pegatina azul a una nota durante medio segundo. También puedes tocar el vídeo con el dedo.");
+      guardarHomografia(
+        cv.getPerspectiveTransform(origen, destino),
+        cv.getPerspectiveTransform(destino, origen)
+      );
+      pedirPasoActual();
     } catch (error) {
       console.error(error);
       liberarH();
@@ -294,7 +418,7 @@ const ScoreVisionCamara = (() => {
     fueraDesde = 0;
     if (nota !== candidato) { candidato = nota; desde = ahora; return; }
     const mismoAcorde = ultima && nota.acorde !== null && nota.acorde === ultima.acorde;
-    if (ahora - desde > 400 && nota !== ultima && !mismoAcorde) {
+    if (ahora - desde > 220 && nota !== ultima && !mismoAcorde) {
       tocar(nota);
       ultima = nota;
       mensaje("Leyendo: " + nota.altura + " (" + nota.tipo + "). Para repetir, aparta el dedo y vuelve.");
@@ -302,8 +426,9 @@ const ScoreVisionCamara = (() => {
   }
 
   function pedirPasoActual() {
-    if (H) mensaje("Acerca la punta azul a una nota durante medio segundo.");
-    else mensaje("Marca el punto " + (puntos.length + 1) + "/4: " + nombresEsquinas[puntos.length] + ".");
+    if (H) mensaje("¡Partitura encontrada! Señala una nota con la punta azul.");
+    else if (manual) mensaje("Marca el punto " + (puntos.length + 1) + "/4: " + nombresEsquinas[puntos.length] + ".");
+    else mensaje("Buscando la partitura… Enséñala entera, derecha y sin la mano encima.");
   }
 
   function aprenderColor(p) {
@@ -393,6 +518,15 @@ const ScoreVisionCamara = (() => {
 
   function actualizar(ahora) {
     if (!flujo || !opencv || !video.videoWidth) return;
+    // Se vuelve a buscar la hoja cada poco: así se puede mover el móvil.
+    if (!manual && ahora - ultimaBusqueda >= 450) {
+      ultimaBusqueda = ahora;
+      try {
+        calibrarSolo(ahora);
+      } catch (error) {
+        console.error("Error al buscar la partitura:", error);
+      }
+    }
     if (ahora - ultimoFrame >= 110) {
       ultimoFrame = ahora;
       try {
@@ -456,7 +590,7 @@ const ScoreVisionCamara = (() => {
     if (aprendiendoColor) {
       aprenderColor(p);
     } else if (!H) {
-      if (puntos.length < 4) {
+      if (manual && puntos.length < 4) {
         puntos.push(p);
         if (puntos.length === 4) calibrar();
         else mensaje("Marca el punto " + (puntos.length + 1) + "/4: " + nombresEsquinas[puntos.length] + ".");
@@ -473,7 +607,15 @@ const ScoreVisionCamara = (() => {
   });
   iniciarBoton.addEventListener("click", encender);
   pararBoton.addEventListener("click", detener);
-  repetirBoton.addEventListener("click", reiniciarCalibracion);
+  repetirBoton.addEventListener("click", () => {
+    manual = !manual;
+    reiniciarCalibracion();
+  });
+  sonidoBoton.addEventListener("click", () => {
+    Sinte.iniciar();
+    Sinte.tocar(72, null, 0.9);
+    mensaje("Sonido de prueba (audio: " + Sinte.estado + "). Si no lo oyes, quita el modo silencio y sube el volumen.");
+  });
   colorBoton.addEventListener("click", () => {
     aprendiendoColor = true;
     candidato = notaCerca = null;
