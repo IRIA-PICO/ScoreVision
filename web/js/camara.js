@@ -216,9 +216,17 @@ const ScoreVisionCamara = (() => {
     }
   }
 
+  function ordenarEsquinas(lista) {
+    const porAltura = [...lista].sort((a, b) => a[1] - b[1]);
+    const [arribaIzq, arribaDer] = porAltura.slice(0, 2).sort((a, b) => a[0] - b[0]);
+    const [abajoIzq, abajoDer] = porAltura.slice(2).sort((a, b) => a[0] - b[0]);
+    return [arribaIzq, arribaDer, abajoDer, abajoIzq];
+  }
+
   function calibrar() {
     if (!opencv) { mensaje("OpenCV todavía se está cargando."); return; }
     const cv = opencv;
+    puntos = ordenarEsquinas(puntos);
     const origen = cv.matFromArray(4, 1, cv.CV_32FC2, puntos.flat());
     const destino = cv.matFromArray(4, 1, cv.CV_32FC2, cancion.marco.flat());
     try {

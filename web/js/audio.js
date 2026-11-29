@@ -73,7 +73,10 @@ const Sinte = (() => {
 
   function iniciar() {
     if (!ctx) {
-      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      try {
+        if (navigator.audioSession) navigator.audioSession.type = "playback";
+      } catch (e) { /* navegador sin audioSession */ }
+      ctx =new (window.AudioContext || window.webkitAudioContext)();
       const compresor = ctx.createDynamicsCompressor();
       compresor.threshold.value = -14;
       compresor.ratio.value = 4;
@@ -88,9 +91,16 @@ const Sinte = (() => {
       mojado.connect(compresor);
       compresor.connect(ctx.destination);
     }
-    if (ctx.state === "suspended") ctx.resume();
+    despertar();
     return ctx;
   }
+
+  function despertar() {
+    if (ctx && ctx.state !== "running" && ctx.state !== "closed") ctx.resume().catch(() => {});
+  }
+
+  ["pointerdown", "touchend", "click"].forEach((tipo) =>
+    document.addEventListener(tipo, despertar, { capture: true, passive: true }));
 
   const midiAFrecuencia = (m) => 440 * Math.pow(2, (m - 69) / 12);
 
