@@ -32,10 +32,12 @@ RE_SILENCIO = re.compile(r"^S:([rbncs])$")
 TINTA = 0
 
 
-#utilidades
+# Utilidades
 def pos_a_altura(p):
     g = 30 + p                       # MI4 (línea inferior) = 4*7+2
-    return f"{NOMBRES[g % 7]}{g // 7}"
+    nombre = NOMBRES[g % 7]
+    octava = g // 7
+    return f"{nombre}{octava}"
 
 
 def altura_a_pos(nombre, octava):
@@ -49,7 +51,7 @@ def bezier(p0, p1, p2, p3, n=20):
     return pts.round().astype(np.int32)
 
 
-#parsing
+# Leer el texto de las melodías
 def parsear(texto):
     eventos, grupo, gid = [], None, 0
     for tok in texto.split():
@@ -60,8 +62,11 @@ def parsear(texto):
             grupo = None
         elif tok in ("|", "||"):
             eventos.append({"clase": "barra", "doble": tok == "||"})
-        elif m := RE_SILENCIO.match(tok):
-            eventos.append({"clase": "silencio", "fig": m.group(1)})
+        elif tok.startswith("S:"):
+            coincidencia = RE_SILENCIO.match(tok)
+            if coincidencia is None:
+                raise ValueError(f"Silencio no válido: {tok}")
+            eventos.append({"clase": "silencio", "fig": coincidencia.group(1)})
         elif "+" in tok:
             alturas, fig = tok.rsplit(":", 1)
             notas = []
@@ -72,19 +77,20 @@ def parsear(texto):
                               "p": altura_a_pos(nombre, octv)})
             eventos.append({"clase": "acorde", "notas": notas, "fig": fig.rstrip("."),
                             "puntillo": fig.endswith("."), "grupo": None})
-        elif m := RE_NOTA.match(tok):
-            nombre, alt, octv, fig, punto = m.groups()
+        else:
+            coincidencia = RE_NOTA.match(tok)
+            if coincidencia is None:
+                raise ValueError(f"Token no válido: {tok}")
+            nombre, alt, octv, fig, punto = coincidencia.groups()
             eventos.append({
                 "clase": "nota", "nombre": nombre, "alteracion": alt or "",
                 "octava": int(octv), "p": altura_a_pos(nombre, octv),
                 "fig": fig, "puntillo": punto == ".", "grupo": grupo,
             })
-        else:
-            raise ValueError(f"Token no válido: {tok}")
     return eventos
 
 
-#dibujo
+# Dibujar los símbolos
 class Pentagrama:
     def __init__(self, y_top, d, grosor):
         self.d, self.g = d, grosor
@@ -194,7 +200,7 @@ def dibujar_silencio(img, x, fig, pg):
         cv.line(img, (int(x + 0.45 * d), int(ym - 0.75 * d)), (int(x - 0.15 * d), int(ym + 1.4 * d)), TINTA, max(2, t // 2 + 1), cv.LINE_AA)
 
 
-#render
+# Montar la partitura
 def renderizar(pieza, carpeta):
     d = pieza.get("d", 20)
     grosor = pieza.get("grosor_linea", 2)
@@ -208,7 +214,7 @@ def renderizar(pieza, carpeta):
     sep = pieza.get("separacion", 10) * d
     alto = int(margen_sup + len(sistemas) * 4 * d + (len(sistemas) - 1) * sep + 6 * d)
 
-    #layout horizontal
+    # Calcular dónde va cada símbolo
     x_ini_notas = []
     for i, eventos in enumerate(sistemas):
         cur = 1.5 * d + 3.5 * d + (2.5 * d if i == 0 and pieza.get("compas") else 0) + 1.5 * d
@@ -256,6 +262,7 @@ def renderizar(pieza, carpeta):
         if eventos and eventos[-1]["clase"] == "barra":
             ult = eventos[-1]
             ult["x"] = fin_lineas - (int(0.4 * d) + max(3, int(0.3 * d)) if ult["doble"] else 0)
+        numero_acordes = 0
         for ev in eventos:
             x = int(round(ev["x"]))
             if ev["clase"] == "barra":
@@ -267,7 +274,8 @@ def renderizar(pieza, carpeta):
                 fig = ev["fig"]
                 ps = sorted(n["p"] for n in ev["notas"])
                 arriba = np.mean(ps) < 4
-                acorde_n = sum(1 for e in eventos[:eventos.index(ev) + 1] if e["clase"] == "acorde")
+                numero_acordes += 1
+                acorde_n = numero_acordes
                 for n in ev["notas"]:
                     cy = pg.y(n["p"])
                     dibujar_adicionales(img, x, n["p"], pg)
@@ -350,11 +358,12 @@ def renderizar(pieza, carpeta):
                 y0 = min(c - 3.3 * d - pend * (xx - xs[0]) for c, xx in zip(cys, xs))
             else:
                 y0 = max(c + 3.3 * d - pend * (xx - xs[0]) for c, xx in zip(cys, xs))
-            yb = lambda xx: y0 + pend * (xx - xs[0])
+            def y_barra(xx):
+                return y0 + pend * (xx - xs[0])
             for xx, c in zip(xs, cys):
-                cv.line(img, (xx, c), (xx, int(round(yb(xx)))), TINTA, t_plica)
+                cv.line(img, (xx, c), (xx, int(round(y_barra(xx)))), TINTA, t_plica)
             ext = t_plica / 2
-            dibujar_barra(img, xs[0] - ext, yb(xs[0] - ext), xs[-1] + ext, yb(xs[-1] + ext), t_barra, s)
+            dibujar_barra(img, xs[0] - ext, y_barra(xs[0] - ext), xs[-1] + ext, y_barra(xs[-1] + ext), t_barra, s)
             niveles = [BARRAS[n["fig"]] for n in notas]
             off = s * 0.8 * d
             for k in range(len(notas)):
@@ -369,9 +378,9 @@ def renderizar(pieza, carpeta):
                         x1, x2 = xs[k] - ext, xs[k] + 1.0 * d
                 else:
                     continue
-                dibujar_barra(img, x1, yb(x1) + off, x2, yb(x2) + off, t_barra, s)
+                dibujar_barra(img, x1, y_barra(x1) + off, x2, y_barra(x2) + off, t_barra, s)
 
-    #degradación opcional (rotación + ruido)
+    # Rotación y ruido para probar imágenes menos limpias
     if pieza.get("rotacion") or pieza.get("ruido"):
         ang = pieza.get("rotacion", 0)
         M = cv.getRotationMatrix2D((ancho / 2, alto / 2), ang, 1.0)
@@ -393,7 +402,7 @@ def renderizar(pieza, carpeta):
     return registros
 
 
-#piezas aleatorias
+# Melodías de prueba
 def compas_aleatorio(rng, dificil):
     patrones = [(["n"], 4), (["c", "c"], 3), (["s", "s", "s", "s"], 2), (["c", "s", "s"], 1 + dificil),
                 (["s", "s", "c"], 1 + dificil), (["c.", "s"], dificil * 2), (["S:n"], dificil)]
@@ -435,7 +444,7 @@ def melodia_aleatoria(seed, n_pent, compases, dificil=0, p_min=-1, p_max=9):
     return pentas
 
 
-#catálogo
+# Partituras de prueba
 CUMPLE_SIMPLE = [
     "[ SOL4:c SOL4:c ] | LA4:n SOL4:n DO5:n | SI4:b [ SOL4:c SOL4:c ] | LA4:n SOL4:n RE5:n | DO5:b [ SOL4:c SOL4:c ] |",
     "SOL5:n MI5:n DO5:n | SI4:n LA4:n [ FA5:c FA5:c ] | MI5:n DO5:n RE5:n | DO5:b ||",

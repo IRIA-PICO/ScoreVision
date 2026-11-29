@@ -1,17 +1,4 @@
-"""
-ScoreVision · EXPORTAR PARA LA WEB
-==================================
-Analiza cada partitura con scorevision_core y deja en web/partituras/:
-
-    canciones.json              <- índice para el selector de canciones
-    <id>/partitura.json         <- notas, tiempos y cajas (lo que usa la web)
-    <id>/original.png           <- la partitura
-    <id>/paso_*.png             <- cada paso del pipeline (para el Inspector)
-
-Uso:
-    python exportar_web.py                 (usa ../datasets/MiniDataset_7 y ../web junto al script)
-    python exportar_web.py "ruta/al/dataset" "ruta/a/web"
-"""
+"""Prepara las imágenes y los datos musicales para la página web."""
 import json
 import sys
 from pathlib import Path
@@ -51,6 +38,8 @@ def a_png_blanco(img):
 
 def exportar(png, carpeta, id_, titulo, autor, bpm):
     imagen = cv.imread(str(png), cv.IMREAD_GRAYSCALE)
+    if imagen is None:
+        raise FileNotFoundError(f"No se pudo leer: {png}")
     res = analizar_partitura(imagen)
     notas, d = res["notas"], res["dist_media"]
     total = calcular_tiempos(notas)
@@ -65,17 +54,38 @@ def exportar(png, carpeta, id_, titulo, autor, bpm):
         cv.imwrite(str(carpeta / archivo), a_png_blanco(imagenes[clave]))
         pasos.append({"archivo": archivo, "nombre": nombre, "explicacion": explicacion})
 
-    # Marco para calibrar la cámara: los extremos de los pentagramas
-    # (arriba-izq, arriba-dcha, abajo-dcha, abajo-izq). Son fáciles de ver en papel.
+    # Esquinas del pentagrama para la futura calibración con cámara.
     binaria = res["imagenes"]["binaria"]
     def extremos(y):
-        cols = np.nonzero(binaria[y])[0]
-        return int(cols.min()), int(cols.max())
+        columnas = np.nonzero(binaria[y])[0]
+        if len(columnas) == 0:
+            raise ValueError("No se encuentran los extremos del pentagrama")
+        return int(columnas.min()), int(columnas.max())
     y_arriba = res["pentagramas"][0][0]
     y_abajo = res["pentagramas"][-1][-1]
     xa0, xa1 = extremos(y_arriba)
     xb0, xb1 = extremos(y_abajo)
     marco = [[xa0, y_arriba], [xa1, y_arriba], [xb1, y_abajo], [xb0, y_abajo]]
+
+    notas_web = []
+    for i, nota in enumerate(notas):
+        nota_web = {
+            "id": i,
+            "tipo": nota["tipo"],
+            "silencio": nota["tipo"].startswith("silencio"),
+            "altura": nota["altura"],
+            "midi": altura_a_midi(nota["altura"]),
+            "puntillo": bool(nota.get("puntillo")),
+            "inicio": float(nota["inicio"]),
+            "pulsos": float(nota["pulsos"]),
+            "cx": int(nota["cx"]),
+            "cy": int(nota["cy"]),
+            "caja": [int(nota["x"]), int(nota["y"]), int(nota["w"]), int(nota["h"])],
+            "pentagrama": int(nota["pentagrama"]),
+            "acorde": nota["acorde_id"],
+            "grupo": nota["grupo_id"],
+        }
+        notas_web.append(nota_web)
 
     datos = {
         "id": id_, "titulo": titulo, "autor": autor, "bpm": bpm,
@@ -86,21 +96,7 @@ def exportar(png, carpeta, id_, titulo, autor, bpm):
         "pentagramas": [[int(y) for y in p] for p in res["pentagramas"]],
         "duracion_pulsos": float(total),
         "pasos": pasos,
-        "notas": [{
-            "id": i,
-            "tipo": n["tipo"],
-            "silencio": n["tipo"].startswith("silencio"),
-            "altura": n["altura"],
-            "midi": altura_a_midi(n["altura"]),
-            "puntillo": bool(n.get("puntillo")),
-            "inicio": float(n["inicio"]),          # en pulsos
-            "pulsos": float(n["pulsos"]),
-            "cx": int(n["cx"]), "cy": int(n["cy"]),
-            "caja": [int(n["x"]), int(n["y"]), int(n["w"]), int(n["h"])],
-            "pentagrama": int(n["pentagrama"]),
-            "acorde": None if n["acorde_id"] is None else int(n["acorde_id"]),
-            "grupo": None if n["grupo_id"] is None else int(n["grupo_id"]),
-        } for i, n in enumerate(notas)],
+        "notas": notas_web,
     }
     (carpeta / "partitura.json").write_text(json.dumps(datos, ensure_ascii=False, indent=1), encoding="utf-8")
     return datos
@@ -128,8 +124,7 @@ def main():
         print(f"{titulo:32s} {n_notas:3d} notas  {datos['duracion_pulsos']:5.1f} pulsos")
     (salida / "canciones.json").write_text(json.dumps(indice, ensure_ascii=False, indent=1), encoding="utf-8")
 
-    # datos.js: lo mismo pero como JavaScript. Así la web funciona también
-    # abriendo index.html con doble clic (file://), donde fetch() de JSON está bloqueado.
+    # La web carga datos.js directamente, incluso sin servidor local.
     todas = []
     for c in indice:
         datos = json.loads((salida / c["id"] / "partitura.json").read_text(encoding="utf-8"))

@@ -1,9 +1,6 @@
-"""
-ScoreVision -> APP DE ESCRITORIO
-=========================================
-Lo de siempre: muestra los pasos, guarda resultados y abre la partitura
-interactiva (clic = suena la nota, P = toda la canción, S = parar, ESC = salir).
+"""Prueba ScoreVision en una ventana: reconoce, muestra y reproduce notas.
 
+Controles: clic en una nota, P para reproducir, S para parar, ESC para salir.
 """
 import csv
 import sys
@@ -11,7 +8,6 @@ import tempfile
 from pathlib import Path
 
 import cv2 as cv
-import numpy as np
 import winsound
 
 from scorevision_core import analizar_partitura, dibujar_resultado
@@ -22,13 +18,15 @@ MOSTRAR_PASOS = True
 
 directorio = Path(__file__).resolve().parent
 ruta_imagen = Path(sys.argv[1]) if len(sys.argv) > 1 else \
-    directorio.parent / "datasets" / "MiniDataset_7" / "21-We wish you a merry christmas.png"
+    directorio.parent / "datasets" / "MiniDataset_7" / "foto_torcida.png"
 carpeta_resultados = directorio / "resultados"
 carpeta_resultados.mkdir(exist_ok=True)
 
 
 def escala_para(img):
-    return min(1.0, 1100 / img.shape[1], 650 / img.shape[0])
+    escala_ancho = 1100 / img.shape[1]
+    escala_alto = 650 / img.shape[0]
+    return min(1.0, escala_ancho, escala_alto)
 
 
 def mostrar_paso(titulo, img):
@@ -38,7 +36,7 @@ def mostrar_paso(titulo, img):
     cv.destroyAllWindows()
 
 
-#análisis
+# Analizar la imagen
 imagen = cv.imread(str(ruta_imagen), cv.IMREAD_GRAYSCALE)
 if imagen is None:
     raise FileNotFoundError(f"No se encuentra la imagen en: {ruta_imagen}")
@@ -75,7 +73,7 @@ audio_cancion = renderizar(notas, BPM)
 guardar_wav(audio_cancion, carpeta_resultados / "cancion.wav")
 print("Resultados en:", carpeta_resultados)
 
-#sonido
+# Reproducción
 _turno = [0]
 
 
@@ -99,7 +97,7 @@ def tocar_nota(nota):
     reproducir(renderizar(copia, BPM))
 
 
-#ventana
+# Ventana interactiva
 escala = escala_para(resultado)
 vista = cv.resize(resultado, None, fx=escala, fy=escala, interpolation=cv.INTER_AREA)
 
@@ -111,7 +109,14 @@ def al_hacer_click(evento, x, y, flags, param):
     candidatas = [n for n in notas
                   if n["x"] <= xo <= n["x"] + n["w"] and n["y"] <= yo <= n["y"] + n["h"]]
     if candidatas:
-        tocar_nota(min(candidatas, key=lambda n: (n["cx"] - xo) ** 2 + (n["cy"] - yo) ** 2))
+        mas_cercana = None
+        menor_distancia = float("inf")
+        for nota in candidatas:
+            distancia = (nota["cx"] - xo) ** 2 + (nota["cy"] - yo) ** 2
+            if distancia < menor_distancia:
+                menor_distancia = distancia
+                mas_cercana = nota
+        tocar_nota(mas_cercana)
 
 
 ventana = "ScoreVision - Partitura interactiva"

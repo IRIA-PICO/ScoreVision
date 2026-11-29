@@ -16,7 +16,10 @@
 
   <header class="cabecera">
     <div class="marca">
-      <h1 class="logo">ScoreVision</h1>
+      <h1 class="logo">
+        <span class="logo-marca" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="logo-texto">ScoreVision</span>
+      </h1>
       <p class="lema">Mira la música. Tócala con el dedo.</p>
     </div>
     <nav class="modos" aria-label="Modo">
@@ -32,7 +35,6 @@
 
   <main class="escenario">
     <div class="papel-zona">
-      <div class="halo" aria-hidden="true"></div>
       <div class="papel">
         <div class="papel-scroll" id="scroll">
           <div class="lienzo" id="lienzo">
@@ -43,20 +45,25 @@
           </div>
         </div>
       </div>
-      <div class="camara" id="camara" hidden>
+      <section class="camara" id="camara" aria-label="ScoreVision Touch" hidden>
+        <div class="camara-info">
+          <h2>ScoreVision Touch</h2>
+          <p>Elige arriba una canción, imprime esa misma partitura y coloca el móvil fijo sobre ella. Pon una pegatina azul en la punta del dedo.</p>
+        </div>
         <div class="camara-marco" id="camara-marco">
-          <video id="video" playsinline muted></video>
-          <canvas id="capa-camara"></canvas>
-          <div class="camara-inicio" id="camara-inicio">
-            <p>Apunta la cámara a la partitura, impresa o en otra pantalla, y señala las notas con el dedo.</p>
-            <button class="boton-claro" id="encender-camara">Encender cámara</button>
-          </div>
+          <video id="video-camara" autoplay muted playsinline></video>
+          <canvas id="capa-camara" aria-label="Vídeo de la cámara"></canvas>
         </div>
-        <div class="camara-barra">
-          <p class="camara-estado" id="camara-estado"></p>
-          <button class="boton-borde" id="recalibrar" hidden>Marcar las esquinas otra vez</button>
+        <p id="camara-estado" class="camara-estado" role="status" aria-live="polite">Pulsa Encender cámara para empezar.</p>
+        <div class="camara-botones">
+          <button type="button" id="encender-camara" class="boton-camara">Encender cámara</button>
+          <button type="button" id="recalibrar-camara" class="boton-camara secundario" hidden>Marcar 4 puntos otra vez</button>
+          <button type="button" id="apagar-camara" class="boton-camara secundario" hidden>Apagar cámara</button>
         </div>
-      </div>
+        <label class="camara-check"><input type="checkbox" id="mostrar-mascara"> Ver máscara azul (para comprobar el detector)</label>
+        <canvas id="mascara-camara" hidden></canvas>
+        <p class="camara-ayuda">Calibración: toca los extremos de la <strong>primera línea superior</strong> y de la <strong>última línea inferior</strong> de los pentagramas; no son las cuatro esquinas del papel. Hazlo en este orden: arriba-izquierda, arriba-derecha, abajo-derecha y abajo-izquierda.</p>
+      </section>
       <p class="ayuda" id="ayuda"></p>
       <div class="comparador" id="comparador" hidden>
         <label for="deslizador-paso">Desliza para comparar con la original</label>
@@ -88,7 +95,10 @@
         <input type="range" id="tempo" min="50" max="200" value="100">
       </div>
 
-      <div class="instrumento" role="radiogroup" aria-label="Instrumento" id="instrumento"></div>
+      <div class="instrumento-zona">
+        <span class="rotulo" id="rotulo-instrumento">Instrumento</span>
+        <div class="instrumento" role="radiogroup" aria-labelledby="rotulo-instrumento" id="instrumento"></div>
+      </div>
 
       <div class="contador" id="contador" hidden></div>
 
@@ -116,6 +126,7 @@
 
   <script src="partituras/datos.js"></script>
   <script src="js/audio.js"></script>
+  <script src="js/camara.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

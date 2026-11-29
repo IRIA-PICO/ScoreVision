@@ -21,9 +21,10 @@
     tocar: "Pasa el dedo por las notas: cada una suena al tocarla.",
     flow: "Toca el papel al ritmo que quieras y la canción avanza contigo. También vale la barra espaciadora.",
     inspector: "Así ha leído la partitura OpenCV, paso a paso. Toca una nota para ver su ficha.",
-    camara: "Imprime la partitura o ábrela en otra pantalla. Enciende la cámara, marca las 4 esquinas de los pentagramas y señala las notas con el índice.",
+    camara: "Cámara: calibra la hoja y señala las notas con una pegatina azul en el dedo.",
   };
   const SIMBOLOS = ["♪", "♫", "♬", "♩"];
+  const COLOR_CURSOR = "#6675f0";
   const MIDI_MIN = 55;   // SOL3
   const MIDI_MAX = 86;   // RE6
   const REDUCIR_MOVIMIENTO = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -39,10 +40,7 @@
     pasoExplicacion: $("#paso-explicacion"), ficha: $("#ficha"), capaPaso: $("#capa-paso"),
     corte: $("#corte"), comparador: $("#comparador"), deslizador: $("#deslizador-paso"),
     piano: $("#piano"), aviso: $("#aviso"), fondo: $("#fondo"),
-    instrumento: $("#instrumento"), camara: $("#camara"), video: $("#video"),
-    capaCamara: $("#capa-camara"), camaraInicio: $("#camara-inicio"),
-    encenderCamara: $("#encender-camara"), camaraEstado: $("#camara-estado"),
-    recalibrar: $("#recalibrar"),
+    instrumento: $("#instrumento"),
   };
   const ctx2d = el.capa.getContext("2d");
 
@@ -129,8 +127,6 @@
       b.innerHTML = `${dibujarContorno(c)}
         <span class="tarjeta-titulo">${c.titulo}</span>
         <span class="tarjeta-autor">${c.autor}, ${notas} notas</span>`;
-      const primera = c.notas.find((n) => !n.silencio);
-      if (primera) b.style.setProperty("--color-tarjeta", colorDe(primera));
       b.addEventListener("click", () => cargarCancion(i));
       el.canciones.appendChild(b);
     });
@@ -150,6 +146,7 @@
     estado.seleccion = null;
     el.tempo.value = c.bpm;
     el.tempoValor.textContent = c.bpm;
+    rellenarDeslizador(el.tempo);
     document.querySelectorAll(".tarjeta").forEach((t) =>
       t.classList.toggle("activa", Number(t.dataset.indice) === i));
     el.img.src = c.carpeta + c.imagen;
@@ -159,7 +156,7 @@
     mostrarFicha(null);
     actualizarContador();
     try { history.replaceState(null, "", "#" + c.id); } catch (e) { /* file:// */ }
-    if (cam.flujo) empezarCalibracion();     // otra hoja: hay que marcar sus esquinas
+    if (estado.modo === "camara") ScoreVisionCamara.cargarCancion(c);
   }
 
   // ------------------------------------------------------------ tamaño del lienzo
@@ -195,10 +192,6 @@
     el.notaGrande.classList.add("golpe");
   }
 
-  function teñirSala(color) {
-    document.documentElement.style.setProperty("--aura", color);
-  }
-
   // ------------------------------------------------------------ efectos
   function encenderEvento(evento, duracionSeg) {
     const suenan = evento.notas.filter((n) => !n.silencio);
@@ -207,15 +200,13 @@
       estado.brillo.set(n.id, 1);
       estado.ondas.push({ x: n.cx, y: n.cy, color: colorDe(n), t: performance.now() });
       if (!REDUCIR_MOVIMIENTO) {
-        for (let k = 0; k < 3; k++) {
-          estado.particulas.push({
-            x: n.cx, y: n.cy - 6,
-            vx: (Math.random() - 0.5) * 1.6, vy: -1.2 - Math.random() * 1.4,
-            giro: (Math.random() - 0.5) * 0.06, angulo: (Math.random() - 0.5) * 0.6,
-            simbolo: SIMBOLOS[(Math.random() * SIMBOLOS.length) | 0],
-            color: colorDe(n), vida: 1, tam: 16 + Math.random() * 12,
-          });
-        }
+        estado.particulas.push({
+          x: n.cx, y: n.cy - 6,
+          vx: (Math.random() - 0.5) * 0.8, vy: -1 - Math.random() * 0.8,
+          giro: (Math.random() - 0.5) * 0.03, angulo: (Math.random() - 0.5) * 0.3,
+          simbolo: SIMBOLOS[(Math.random() * SIMBOLOS.length) | 0],
+          color: colorDe(n), vida: 0.8, tam: 15 + Math.random() * 6,
+        });
       }
       encenderTecla(n.midi, colorDe(n), duracionSeg);
     });
@@ -223,7 +214,6 @@
     mostrarAhora(principal, suenan.length > 1
       ? "acorde: " + suenan.map((n) => n.altura).join(", ")
       : null);
-    teñirSala(colorDe(principal));
   }
 
   function sonarEvento(evento, cuando, duracionSeg, fuerza = 1) {
@@ -236,7 +226,7 @@
     if (REDUCIR_MOVIMIENTO || !estado.cancion) return;
     const c = estado.cancion;
     const colores = Object.values(COLORES);
-    for (let k = 0; k < 46; k++) {
+    for (let k = 0; k < 24; k++) {
       const ang = Math.random() * Math.PI * 2, v = 2 + Math.random() * 4;
       estado.particulas.push({
         x: c.ancho / 2, y: Math.min(c.alto / 2, el.scroll.scrollTop / estado.escala + 200),
@@ -413,6 +403,29 @@
   }
   el.deslizador.addEventListener("input", aplicarCorte);
 
+  function rellenarDeslizador(input) {
+    const min = Number(input.min), max = Number(input.max);
+    input.style.setProperty("--lleno", `${((input.value - min) / (max - min)) * 100}%`);
+  }
+  document.querySelectorAll('input[type="range"]').forEach((input) => {
+    rellenarDeslizador(input);
+    input.addEventListener("input", () => rellenarDeslizador(input));
+  });
+
+  function colocarPastilla(contenedor) {
+    const activo = contenedor.querySelector('.activo, [aria-checked="true"]');
+    if (!activo || !activo.offsetWidth) return;
+    contenedor.style.setProperty("--pastilla-x", `${activo.offsetLeft}px`);
+    contenedor.style.setProperty("--pastilla-y", `${activo.offsetTop}px`);
+    contenedor.style.setProperty("--pastilla-w", `${activo.offsetWidth}px`);
+    contenedor.style.setProperty("--pastilla-h", `${activo.offsetHeight}px`);
+  }
+
+  function vigilarPastilla(contenedor) {
+    const observador = new ResizeObserver(() => colocarPastilla(contenedor));
+    [contenedor, ...contenedor.children].forEach((x) => observador.observe(x));
+  }
+
   function comoSeDetecto(n) {
     if (n.silencio) return "Componente dentro del pentagrama cuya forma (alto, ancho, relleno y posición) encaja con un silencio.";
     if (n.acorde !== null) return "Varias cabezas en una misma plica: cada una deja un pico en el perfil horizontal de tinta.";
@@ -455,11 +468,15 @@
       b.classList.toggle("activo", activo);
       b.setAttribute("aria-pressed", activo);
     });
+    colocarPastilla($(".modos"));
     el.ayuda.textContent = AYUDAS[modo];
     el.inspector.hidden = modo !== "inspector";
     el.contador.hidden = modo !== "flow";
-    el.camara.hidden = modo !== "camara";
-    if (modo !== "camara") apagarCamara();
+    if (modo === "camara") {
+      ScoreVisionCamara.mostrar(estado.cancion, tocarNota, colorDe);
+    } else {
+      ScoreVisionCamara.ocultar();
+    }
     if (modo === "flow") { estado.flowIndice = 0; actualizarContador(); }
     if (estado.cancion) elegirPaso(modo === "inspector" ? Math.max(1, estado.pasoActivo) : 0);
     if (modo !== "inspector") mostrarFicha(null);
@@ -584,7 +601,6 @@
         const color = negra ? COLORES[nombres[(m - 1) % 12]] : COLORES[nombre];
         Sinte.tocar(m, null, 0.8);
         encenderTecla(m, color, 0.5);
-        teñirSala(color);
       });
       el.piano.appendChild(t);
       teclas.set(m, t);
@@ -655,7 +671,7 @@
       const color = colorDe(n);
       ctx2d.globalAlpha = nivel;
       ctx2d.shadowColor = color;
-      ctx2d.shadowBlur = 26 * nivel;
+      ctx2d.shadowBlur = 10 * nivel;
       ctx2d.fillStyle = color;
       ctx2d.beginPath();
       ctx2d.ellipse(n.cx * s, n.cy * s, r * 1.28, r * 0.98, -0.35, 0, Math.PI * 2);
@@ -722,17 +738,13 @@
     else x = e.cx + c.dist_media * 1.5 * avance;
     const lineas = c.pentagramas[e.pentagrama - 1];
     const y0 = (lineas[0] - c.dist_media * 1.6) * s, y1 = (lineas[4] + c.dist_media * 1.6) * s;
-    const color = getComputedStyle(document.documentElement).getPropertyValue("--aura").trim() || "#5b7cfa";
     const g = ctx2d.createLinearGradient(0, y0, 0, y1);
     g.addColorStop(0, "transparent");
-    g.addColorStop(0.5, color);
+    g.addColorStop(0.5, COLOR_CURSOR);
     g.addColorStop(1, "transparent");
     ctx2d.globalAlpha = 0.9;
     ctx2d.fillStyle = g;
-    ctx2d.shadowColor = color;
-    ctx2d.shadowBlur = 14;
-    ctx2d.fillRect(x * s - 2, y0, 4, y1 - y0);
-    ctx2d.shadowBlur = 0;
+    ctx2d.fillRect(x * s - 1.5, y0, 3, y1 - y0);
 
     // que el pentagrama que suena se vea (si no estás haciendo scroll tú)
     if (estado.reproduccion && performance.now() - estado.usuarioScroll > 2500) {
@@ -746,6 +758,7 @@
 
   // ------------------------------------------------------------ instrumento
   function construirInstrumentos() {
+    if (!el.instrumento || !Sinte.instrumentos) return;
     try {
       const guardado = localStorage.getItem("scorevision-instrumento");
       if (guardado) Sinte.instrumento = guardado;
@@ -759,302 +772,10 @@
       Sinte.instrumento = b.dataset.instrumento;
       try { localStorage.setItem("scorevision-instrumento", b.dataset.instrumento); } catch (e) { /* nada */ }
       el.instrumento.querySelectorAll("button").forEach((x) => x.setAttribute("aria-checked", x === b));
+      colocarPastilla(el.instrumento);
       if (estado.reproduccion) { pausar(); reproducir(); }      // sigue sonando con el nuevo
       else { Sinte.iniciar(); Sinte.tocar(67, null, 0.6); }    // un SOL de muestra
     });
-  }
-
-  // ------------------------------------------------------------ modo Cámara: el dedo mágico
-  // 1. La cámara ve la partitura (impresa o en otra pantalla).
-  // 2. Tocas en el vídeo las 4 esquinas de los pentagramas -> homografía vídeo <-> partitura.
-  // 3. MediaPipe encuentra la punta del índice; la homografía la lleva a la partitura
-  //    y suena la nota que hay debajo. Además se pintan las notas sobre el vídeo (realidad aumentada).
-  const MEDIAPIPE = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
-  const MODELO_MANO = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
-  const ESQUINAS = [
-    "arriba a la izquierda (donde empieza la primera línea)",
-    "arriba a la derecha (donde acaba la primera línea)",
-    "abajo a la derecha (donde acaba la última línea)",
-    "abajo a la izquierda (donde empieza la última línea)",
-  ];
-  const UNIONES = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10],
-    [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]];
-  const LECTURA = 0.4;        // se lee un poco por encima de la punta del dedo (no tapa la nota)
-  const ESPERA_MS = 90;       // el dedo tiene que estar quieto un instante sobre la nota
-
-  const cam = {
-    flujo: null, esquinas: [], H: null, Hinv: null,
-    detector: null, estadoDetector: "nada",
-    mano: null, dedo: null, candidata: null, desde: 0, ultima: null, sinNotaDesde: 0,
-    ultimoTiempoVideo: -1,
-  };
-  const ctxCam = el.capaCamara.getContext("2d");
-
-  // --- homografía con 4 puntos (sistema de 8 ecuaciones, eliminación de Gauss)
-  function resolverSistema(A, b) {
-    const n = b.length;
-    const M = A.map((fila, i) => [...fila, b[i]]);
-    for (let c = 0; c < n; c++) {
-      let p = c;
-      for (let f = c + 1; f < n; f++) if (Math.abs(M[f][c]) > Math.abs(M[p][c])) p = f;
-      [M[c], M[p]] = [M[p], M[c]];
-      for (let f = 0; f < n; f++) {
-        if (f === c) continue;
-        const k = M[f][c] / M[c][c];
-        for (let j = c; j <= n; j++) M[f][j] -= k * M[c][j];
-      }
-    }
-    return M.map((fila, i) => fila[n] / fila[i]);
-  }
-
-  function homografia(origen, destino) {
-    const A = [], b = [];
-    for (let i = 0; i < 4; i++) {
-      const [x, y] = origen[i], [u, v] = destino[i];
-      A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
-      A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
-    }
-    return [...resolverSistema(A, b), 1];
-  }
-
-  function aplicarH(H, [x, y]) {
-    const w = H[6] * x + H[7] * y + H[8];
-    return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w];
-  }
-
-  function camEstado(texto) { el.camaraEstado.textContent = texto; }
-
-  async function encenderCamara() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      camEstado("Aquí no se puede usar la cámara. Abre la web desde una dirección https, por ejemplo GitHub Pages.");
-      return;
-    }
-    Sinte.iniciar();                         // aprovecha este toque para activar el sonido
-    camEstado("Abriendo la cámara…");
-    try {
-      cam.flujo = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      });
-    } catch (e) {
-      camEstado(e.name === "NotAllowedError"
-        ? "La cámara está bloqueada. Dale permiso en el navegador y vuelve a pulsar el botón."
-        : "No se ha podido abrir la cámara (" + e.name + ").");
-      return;
-    }
-    el.video.srcObject = cam.flujo;
-    await el.video.play();
-    el.camaraInicio.hidden = true;
-    document.querySelector("#camara-marco").classList.add("encendida");
-    empezarCalibracion();
-    cargarDetector();
-  }
-
-  function apagarCamara() {
-    if (cam.flujo) cam.flujo.getTracks().forEach((t) => t.stop());
-    cam.flujo = null;
-    cam.mano = null;
-    cam.dedo = null;
-    el.video.srcObject = null;
-    el.camaraInicio.hidden = false;
-    document.querySelector("#camara-marco").classList.remove("encendida");
-    el.recalibrar.hidden = true;
-    camEstado("");
-  }
-
-  function empezarCalibracion() {
-    cam.esquinas = [];
-    cam.H = cam.Hinv = null;
-    cam.ultima = null;
-    el.recalibrar.hidden = true;
-    camEstado("Toca en el vídeo la esquina 1 de 4: " + ESQUINAS[0] + ".");
-  }
-
-  function calibrar() {
-    const marco = estado.cancion.marco;
-    cam.H = homografia(cam.esquinas, marco);      // vídeo -> partitura
-    cam.Hinv = homografia(marco, cam.esquinas);   // partitura -> vídeo
-    el.recalibrar.hidden = false;
-    mensajeListo();
-  }
-
-  function mensajeListo() {
-    if (!cam.H) return;
-    camEstado({
-      listo: "¡Listo! Señala una nota con el índice.",
-      error: "No se ha podido cargar el detector de manos: toca las notas directamente en el vídeo.",
-    }[cam.estadoDetector] || "Cargando el detector de manos…");
-  }
-
-  async function cargarDetector() {
-    if (cam.estadoDetector !== "nada") return;
-    cam.estadoDetector = "cargando";
-    try {
-      const { FilesetResolver, HandLandmarker } = await import(`${MEDIAPIPE}/vision_bundle.mjs`);
-      const archivos = await FilesetResolver.forVisionTasks(`${MEDIAPIPE}/wasm`);
-      const crear = (delegate) => HandLandmarker.createFromOptions(archivos, {
-        baseOptions: { modelAssetPath: MODELO_MANO, delegate },
-        runningMode: "VIDEO",
-        numHands: 1,
-      });
-      try { cam.detector = await crear("GPU"); } catch (e) { cam.detector = await crear("CPU"); }
-      cam.estadoDetector = "listo";
-    } catch (e) {
-      console.warn("Detector de manos no disponible:", e);
-      cam.estadoDetector = "error";
-    }
-    mensajeListo();
-  }
-
-  function aVideo(ev) {
-    const r = el.video.getBoundingClientRect();      // el propio vídeo, no el recuadro
-    return [(ev.clientX - r.left) / r.width * el.video.videoWidth,
-            (ev.clientY - r.top) / r.height * el.video.videoHeight];
-  }
-
-  function notaDesdeVideo(p, desplazar) {
-    const [x, y] = aplicarH(cam.H, p);
-    const d = estado.cancion.dist_media;
-    return notaEn(x, y - (desplazar ? LECTURA * d : 0), 1.3);
-  }
-
-  el.capaCamara.addEventListener("pointerdown", (ev) => {
-    if (!cam.flujo || !estado.cancion) return;
-    const p = aVideo(ev);
-    if (!cam.H) {
-      cam.esquinas.push(p);
-      if (cam.esquinas.length < 4) {
-        camEstado(`Esquina ${cam.esquinas.length + 1} de 4: ${ESQUINAS[cam.esquinas.length]}.`);
-      } else {
-        calibrar();
-      }
-      return;
-    }
-    const n = notaDesdeVideo(p, false);      // tocar el vídeo también vale
-    if (n) tocarNota(n);
-  });
-
-  el.encenderCamara.addEventListener("click", encenderCamara);
-  el.recalibrar.addEventListener("click", empezarCalibracion);
-
-  function sinNota(ahora) {
-    cam.candidata = null;
-    if (!cam.sinNotaDesde) cam.sinNotaDesde = ahora;
-    if (ahora - cam.sinNotaDesde > 300) cam.ultima = null;   // al apartar el dedo, se puede repetir
-  }
-
-  /** punta: [x, y] en píxeles del vídeo, o null si no hay mano. */
-  function procesarDedo(punta, ahora) {
-    if (!punta) { cam.dedo = null; sinNota(ahora); return; }
-    // suavizado: media entre la posición anterior y la nueva (quita el temblor)
-    cam.dedo = cam.dedo ? [cam.dedo[0] * 0.45 + punta[0] * 0.55, cam.dedo[1] * 0.45 + punta[1] * 0.55] : punta;
-    if (!cam.H) return;
-    const n = notaDesdeVideo(cam.dedo, true);
-    if (!n) { sinNota(ahora); return; }
-    cam.sinNotaDesde = 0;
-    if (n !== cam.candidata) { cam.candidata = n; cam.desde = ahora; return; }
-    const mismoAcorde = cam.ultima && n.acorde !== null && n.acorde === cam.ultima.acorde;
-    if (ahora - cam.desde >= ESPERA_MS && n !== cam.ultima && !mismoAcorde) {
-      tocarNota(n);
-      cam.ultima = n;
-    }
-  }
-
-  function actualizarCamara(ahora) {
-    if (!cam.flujo || el.video.readyState < 2 || !el.video.videoWidth) return;
-    if (cam.detector && el.video.currentTime !== cam.ultimoTiempoVideo) {
-      cam.ultimoTiempoVideo = el.video.currentTime;
-      const r = cam.detector.detectForVideo(el.video, ahora);
-      const w = el.video.videoWidth, h = el.video.videoHeight;
-      cam.mano = r.landmarks && r.landmarks[0] ? r.landmarks[0].map((p) => [p.x * w, p.y * h]) : null;
-      procesarDedo(cam.mano ? cam.mano[8] : null, ahora);
-    }
-    dibujarCamara();
-  }
-
-  function dibujarCamara() {
-    const lienzo = el.capaCamara;
-    const dpr = window.devicePixelRatio || 1;
-    const W = lienzo.clientWidth, Hh = lienzo.clientHeight;
-    if (lienzo.width !== Math.round(W * dpr) || lienzo.height !== Math.round(Hh * dpr)) {
-      lienzo.width = Math.round(W * dpr);
-      lienzo.height = Math.round(Hh * dpr);
-    }
-    ctxCam.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctxCam.clearRect(0, 0, W, Hh);
-    if (!el.video.videoWidth) return;
-    const s = el.video.clientWidth / el.video.videoWidth;
-    const P = ([x, y]) => [x * s, y * s];
-
-    // esquinas marcadas
-    ctxCam.lineWidth = 2;
-    cam.esquinas.forEach((e, i) => {
-      const [x, y] = P(e);
-      ctxCam.fillStyle = "#ffffff";
-      ctxCam.beginPath(); ctxCam.arc(x, y, 7, 0, Math.PI * 2); ctxCam.fill();
-      ctxCam.fillStyle = "#1a1540";
-      ctxCam.font = "700 11px sans-serif";
-      ctxCam.textAlign = "center"; ctxCam.textBaseline = "middle";
-      ctxCam.fillText(String(i + 1), x, y + 0.5);
-    });
-
-    if (cam.Hinv) {
-      // contorno de los pentagramas sobre el vídeo
-      const marco = estado.cancion.marco.map((p) => P(aplicarH(cam.Hinv, p)));
-      ctxCam.strokeStyle = "rgba(255,255,255,0.75)";
-      ctxCam.setLineDash([6, 6]);
-      ctxCam.beginPath();
-      marco.forEach(([x, y], i) => (i ? ctxCam.lineTo(x, y) : ctxCam.moveTo(x, y)));
-      ctxCam.closePath(); ctxCam.stroke();
-      ctxCam.setLineDash([]);
-
-      // las notas, pintadas encima del papel real
-      const d = estado.cancion.dist_media;
-      for (const n of estado.notas) {
-        if (n.silencio) continue;
-        const c = P(aplicarH(cam.Hinv, [n.cx, n.cy]));
-        const borde = P(aplicarH(cam.Hinv, [n.cx + 0.7 * d, n.cy]));
-        const r = Math.max(4, Math.hypot(borde[0] - c[0], borde[1] - c[1]));
-        const b = estado.brillo.get(n.id) || 0;
-        const color = colorDe(n);
-        ctxCam.globalAlpha = 0.85;
-        ctxCam.strokeStyle = color;
-        ctxCam.lineWidth = Math.max(2, r * 0.22);
-        ctxCam.beginPath(); ctxCam.arc(c[0], c[1], r, 0, Math.PI * 2); ctxCam.stroke();
-        if (b > 0.02) {
-          ctxCam.globalAlpha = b;
-          ctxCam.fillStyle = color;
-          ctxCam.shadowColor = color; ctxCam.shadowBlur = 24 * b;
-          ctxCam.beginPath(); ctxCam.arc(c[0], c[1], r * (1.3 + 0.6 * (1 - b)), 0, Math.PI * 2); ctxCam.fill();
-          ctxCam.shadowBlur = 0;
-        }
-      }
-      ctxCam.globalAlpha = 1;
-    }
-
-    // la mano
-    if (cam.mano) {
-      ctxCam.strokeStyle = "rgba(255,255,255,0.55)";
-      ctxCam.lineWidth = 2;
-      for (const [a, b] of UNIONES) {
-        const [x1, y1] = P(cam.mano[a]), [x2, y2] = P(cam.mano[b]);
-        ctxCam.beginPath(); ctxCam.moveTo(x1, y1); ctxCam.lineTo(x2, y2); ctxCam.stroke();
-      }
-    }
-    if (cam.dedo) {
-      const [x, y] = P(cam.dedo);
-      const color = cam.candidata ? colorDe(cam.candidata) : "#ffffff";
-      ctxCam.strokeStyle = color;
-      ctxCam.lineWidth = 3;
-      ctxCam.beginPath(); ctxCam.arc(x, y, 14, 0, Math.PI * 2); ctxCam.stroke();
-      if (cam.H) {   // dónde está leyendo (un poco por encima de la uña)
-        const d = estado.cancion.dist_media;
-        const lect = aplicarH(cam.H, cam.dedo);
-        const [lx, ly] = P(aplicarH(cam.Hinv, [lect[0], lect[1] - LECTURA * d]));
-        ctxCam.fillStyle = color;
-        ctxCam.beginPath(); ctxCam.arc(lx, ly, 4, 0, Math.PI * 2); ctxCam.fill();
-      }
-    }
   }
 
   // ------------------------------------------------------------ fondo: notas flotando
@@ -1066,12 +787,11 @@
     el.fondo.height = innerHeight * dpr;
     fondo.setTransform(dpr, 0, 0, dpr, 0, 0);
     const cuantas = Math.round(Math.min(26, innerWidth / 55));
-    const colores = Object.values(COLORES);
     flotantes = Array.from({ length: cuantas }, (_, k) => ({
       x: Math.random() * innerWidth, y: Math.random() * innerHeight,
       v: 0.12 + Math.random() * 0.25, fase: Math.random() * 6.28,
-      tam: 18 + Math.random() * 34, simbolo: SIMBOLOS[k % 4], color: colores[k % 7],
-      alfa: 0.06 + Math.random() * 0.1,
+      tam: 18 + Math.random() * 30, simbolo: SIMBOLOS[k % 4],
+      alfa: 0.04 + Math.random() * 0.06,
     }));
   }
   function dibujarFondo(ahora) {
@@ -1083,7 +803,7 @@
         if (f.y < -40) { f.y = innerHeight + 40; f.x = Math.random() * innerWidth; }
       }
       fondo.globalAlpha = f.alfa;
-      fondo.fillStyle = f.color;
+      fondo.fillStyle = "#aab4ff";
       fondo.font = `${f.tam}px serif`;
       fondo.fillText(f.simbolo, f.x + Math.sin(ahora / 1800 + f.fase) * 14, f.y);
     }
@@ -1093,7 +813,7 @@
   // ------------------------------------------------------------ bucle
   function bucle(ahora) {
     avanzarKaraoke();
-    if (estado.modo === "camara") actualizarCamara(ahora);
+    if (estado.modo === "camara") ScoreVisionCamara.actualizar(ahora);
     if (estado.cancion) {
       const total = estado.cancion.duracion_pulsos;
       el.relleno.style.width = `${Math.min(100, (pulsoActual() / total) * 100)}%`;
@@ -1114,6 +834,8 @@
     construirTarjetas();
     construirPiano();
     construirInstrumentos();
+    vigilarPastilla($(".modos"));
+    vigilarPastilla(el.instrumento);
     prepararFondo();
     const porHash = window.SCOREVISION.canciones.findIndex((c) => "#" + c.id === location.hash);
     cargarCancion(porHash >= 0 ? porHash : 0);
@@ -1121,8 +843,7 @@
   }
 
   // para las pruebas automáticas
-  window.ScoreVisionApp = { estado, cargarCancion, reproducir, pausar, elegirModo, flowSiguiente,
-    cam, procesarDedo, homografia, aplicarH, calibrar };
+  window.ScoreVisionApp = { estado, cargarCancion, reproducir, pausar, elegirModo, flowSiguiente };
 
   arrancar();
 })();

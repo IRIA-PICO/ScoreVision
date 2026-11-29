@@ -1,11 +1,4 @@
-"""
-ScoreVision · TIEMPOS Y SONIDO (sin depender de Windows)
-========================================================
-- calcular_tiempos(): en qué pulso empieza cada nota (los acordes, a la vez)
-- renderizar(): genera el audio (numpy) con timbre tipo piano
-- guardar_wav(): lo guarda en un .wav
-La web usa los mismos tiempos (van en el JSON), así el ritmo se programa una vez.
-"""
+"""Calcula los tiempos de las notas y genera un archivo de sonido."""
 import re
 import wave
 
@@ -13,8 +6,8 @@ import numpy as np
 
 from scorevision_core import DURACIONES
 
-FS = 44100      #muestras por segundo
-COLA = 0.4      #segundos que la nota sigue resonando al soltarla
+FS = 44100      # muestras por segundo
+COLA = 0.4      # segundos de resonancia al terminar
 
 SEMITONOS = {"DO": 0, "RE": 2, "MI": 4, "FA": 5, "SOL": 7, "LA": 9, "SI": 11}
 
@@ -25,7 +18,12 @@ def altura_a_midi(altura):
     if m is None:
         return None
     nombre, alteracion, octava = m.groups()
-    return 12 * (int(octava) + 1) + SEMITONOS[nombre] + {"#": 1, "b": -1}.get(alteracion, 0)
+    numero = 12 * (int(octava) + 1) + SEMITONOS[nombre]
+    if alteracion == "#":
+        numero += 1
+    elif alteracion == "b":
+        numero -= 1
+    return numero
 
 
 def calcular_frecuencia(altura):
@@ -36,7 +34,10 @@ def calcular_frecuencia(altura):
 
 
 def pulsos(nota):
-    return DURACIONES[nota["tipo"]] * (1.5 if nota.get("puntillo") else 1)
+    duracion = DURACIONES[nota["tipo"]]
+    if nota.get("puntillo"):
+        duracion *= 1.5
+    return duracion
 
 
 def calcular_tiempos(notas):
@@ -60,12 +61,15 @@ def calcular_tiempos(notas):
 
 
 def sintetizar_nota(freq, dur):
-    """Varios armónicos que se apagan solos -> timbre tipo piano."""
+    """Suma ondas de varias frecuencias para crear un sonido suave."""
     n = int(FS * (dur + COLA))
     t = np.arange(n) / FS
     onda = np.zeros(n)
-    for k, amp in enumerate([1.0, 0.45, 0.25, 0.12, 0.06, 0.03], start=1):
-        onda += amp * np.sin(2 * np.pi * freq * k * t) * np.exp(-t * (0.9 + 0.9 * k))
+    amplitudes = [1.0, 0.45, 0.25, 0.12, 0.06, 0.03]
+    for k, amplitud in enumerate(amplitudes, start=1):
+        armonico = np.sin(2 * np.pi * freq * k * t)
+        caida = np.exp(-t * (0.9 + 0.9 * k))
+        onda += amplitud * armonico * caida
     a = int(0.006 * FS)
     onda[:a] *= np.linspace(0, 1, a)                       # ataque suave
     fin = int(FS * dur)

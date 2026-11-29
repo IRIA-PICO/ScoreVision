@@ -1,24 +1,4 @@
-"""
-ScoreVision · NÚCLEO DE VISIÓN POR COMPUTADOR
-=============================================
-Aquí solo hay OpenCV y numpy: nada de ventanas ni de sonido.
-
-    from scorevision_core import analizar_partitura
-    resultado = analizar_partitura(imagen_gris)
-    resultado["notas"]      -> lista de notas y silencios, ordenados en el tiempo
-    resultado["imagenes"]   -> imágenes de cada paso (para el Inspector)
-
-Pipeline:
-  1. Binarizar
-  2. Detectar las líneas del pentagrama (proyección horizontal)
-  3. Borrar las líneas sin romper las notas (máscara selectiva + cierre)
-  4. Separar símbolos (componentes conexas)
-  5. Silencios  -> reglas geométricas
-  6. Grupos con barra (corcheas / semicorcheas unidas)
-  7. Notas sueltas y acordes (+ corchetes)
-  8. Puntillos
-  9. Altura de cada nota (DO4, SOL4...) y orden temporal
-"""
+"""Reconoce notas y silencios a partir de una imagen de partitura."""
 import cv2 as cv
 import numpy as np
 
@@ -36,7 +16,7 @@ DURACIONES = {
 }
 
 
-# 2. PENTAGRAMAS
+# Pentagramas
 def detectar_pentagramas(binaria):
     """Devuelve las Y de las líneas, agrupadas en pentagramas de 5,
     la separación entre líneas (dist_media) y su grosor."""
@@ -79,14 +59,14 @@ def detectar_pentagramas(binaria):
 
     return pentagramas, dist_media, grosor_linea
 
-#3. BORRAR LÍNEA
+# Quitar líneas
 def eliminar_lineas(binaria, dist_media, grosor_linea):
     """Borra solo los píxeles que son línea: horizontales Y con una racha
     vertical del grosor de una línea. Así no se cortan cabezas ni plicas."""
     alto, ancho = binaria.shape
     b = (binaria > 0).astype(np.uint8)
 
-    #Para cada píxel: cuánto mide la racha vertical de tinta a la que pertenece
+    # Medir las rachas verticales: una línea es más fina que una cabeza
     mapa_alturas = np.zeros_like(b, dtype=np.int32)
     for x in range(ancho):
         col = b[:, x]
@@ -103,7 +83,7 @@ def eliminar_lineas(binaria, dist_media, grosor_linea):
     sin_lineas = binaria.copy()
     sin_lineas[quitar] = 0
 
-    #Cerrar los micro-cortes que hayan quedado
+    # Unir cortes pequeños que quedaron al borrar las líneas
     k_restaurar = cv.getStructuringElement(cv.MORPH_RECT, (1, grosor_linea + 2))
     restaurada = cv.morphologyEx(sin_lineas, cv.MORPH_CLOSE, k_restaurar)
 
@@ -111,8 +91,19 @@ def eliminar_lineas(binaria, dist_media, grosor_linea):
 
 # Utilidades
 def pentagrama_mas_cercano(cy, pentagramas):
-    return min(range(len(pentagramas)),
-               key=lambda j: max(pentagramas[j][0] - cy, 0, cy - pentagramas[j][-1]))
+    indice_cercano = 0
+    menor_distancia = float("inf")
+    for i, lineas in enumerate(pentagramas):
+        if cy < lineas[0]:
+            distancia = lineas[0] - cy
+        elif cy > lineas[-1]:
+            distancia = cy - lineas[-1]
+        else:
+            distancia = 0
+        if distancia < menor_distancia:
+            menor_distancia = distancia
+            indice_cercano = i
+    return indice_cercano
 
 
 def calcular_altura(cy, lineas):
@@ -121,7 +112,9 @@ def calcular_altura(cy, lineas):
     separacion = np.median(np.diff(lineas))
     pasos = round((lineas[-1] - cy) / (separacion / 2))
     indice = 4 * 7 + 2 + pasos
-    return f"{NOMBRES_NOTAS[indice % 7]}{indice // 7}"
+    nombre = NOMBRES_NOTAS[indice % 7]
+    octava = indice // 7
+    return f"{nombre}{octava}"
 
 
 def rellenar_huecos(recorte, dist_media):
@@ -154,7 +147,9 @@ def tipo_por_densidad(recorte, local_cx, local_cy, dist_media):
     ventana = recorte[max(0, local_cy - r):min(h, local_cy + r),
                       max(0, local_cx - r):min(w, local_cx + r)]
     densidad = (np.mean(ventana) / 255.0) if ventana.size > 0 else 1.0
-    return "blanca" if densidad < 0.45 else "negra"
+    if densidad < 0.45:
+        return "blanca"
+    return "negra"
 
 
 def _rachas(columna, minimo, maximo):
@@ -164,7 +159,7 @@ def _rachas(columna, minimo, maximo):
     grosores = np.where(cambios == -1)[0] - np.where(cambios == 1)[0]
     return int(np.count_nonzero((grosores >= minimo) & (grosores <= maximo)))
 
-#5. SILENCIOS
+# Silencios
 def clasificar_silencio(recorte, x, y, w, h, lineas, d):
     """Reglas geométricas en unidades de d (separación entre líneas)"""
     relleno = np.count_nonzero(recorte) / float(w * h)
@@ -194,7 +189,7 @@ def clasificar_silencio(recorte, x, y, w, h, lineas, d):
     return None
 
 
-#6. GRUPOS CON BARRA
+# Grupos con barras
 def contar_barras(recorte, cabezas, x, y, dist_media):
     """Entre cada par de cabezas, cuántas barras cruzan una columna vertical"""
     h, w = recorte.shape
@@ -218,10 +213,14 @@ def contar_barras(recorte, cabezas, x, y, dist_media):
     return conteos
 
 
-def detectar_grupos(num, etiquetas, stats, pentagramas, dist_media):
+def detectar_grupos(num, etiquetas, stats, pentagramas, dist_media, sin_lineas):
     d = dist_media
-    kw = max(3, int(round(d * 0.46)));  kw += (kw % 2 == 0)
-    kh = max(3, int(round(d * 0.32)));  kh += (kh % 2 == 0)
+    kw = max(3, int(round(d * 0.46)))
+    kh = max(3, int(round(d * 0.32)))
+    if kw % 2 == 0:
+        kw += 1
+    if kh % 2 == 0:
+        kh += 1
     kernel_cabezas = cv.getStructuringElement(cv.MORPH_ELLIPSE, (kw, kh))
     tipos_por_barras = {1: "corchea", 2: "semicorchea"}
 
@@ -232,7 +231,7 @@ def detectar_grupos(num, etiquetas, stats, pentagramas, dist_media):
             continue
         recorte = (etiquetas[y:y+h, x:x+w] == etiqueta).astype(np.uint8) * 255
 
-        #Las cabezas sobreviven a una apertura elíptica; plicas y barras no
+        # Abrimos la imagen para separar las cabezas de las plicas
         cabezas_mask = cv.morphologyEx(recorte, cv.MORPH_OPEN, kernel_cabezas)
         n, _, st, centros = cv.connectedComponentsWithStats(cabezas_mask, connectivity=8)
         cabezas = []
@@ -254,18 +253,40 @@ def detectar_grupos(num, etiquetas, stats, pentagramas, dist_media):
             continue
 
         conteos = contar_barras(recorte, cabezas, x, y, d)
-        if not conteos or len(set(conteos)) != 1:
-            continue
-        tipo = tipos_por_barras.get(conteos[0])
-        if tipo is None:
+        
+        zona_barras = sin_lineas[y:y+h, x:x+w]
+        conteos = contar_barras(zona_barras, cabezas, x, y, d)
+
+        if len(conteos) != len(cabezas) - 1:
             continue
 
-        grupos.append({"etiqueta": etiqueta, "x": x, "y": y, "w": w, "h": h,
-                       "cabezas": cabezas, "barras": conteos[0], "tipo": tipo,
-                       "recorte": recorte})
+        if any(numero not in (1, 2) for numero in conteos):
+            continue
+
+        tipos = []
+
+        for i in range(len(cabezas)):
+            if i == 0:
+                barras = conteos[0]
+            elif i == len(cabezas) - 1:
+                barras = conteos[-1]
+            else:
+                barras = max(conteos[i - 1], conteos[i])
+
+            tipos.append(tipos_por_barras[barras])
+
+        grupos.append({
+            "etiqueta": etiqueta,
+            "x": x, "y": y,
+            "w": w, "h": h,
+            "cabezas": cabezas,
+            "tipos": tipos,
+            "recorte": recorte
+        })
+
     return grupos
 
-#7. NOTAS SUELTAS, ACORDES Y CORCHETES
+# Notas sueltas y acordes
 def buscar_cabezas_apiladas(recorte, dist_media):
     """Todas las cabezas de un componente, aunque estén pegadas (acorde).
     Perfil horizontal: cada cabeza deja un pico de anchura."""
@@ -316,7 +337,7 @@ def buscar_cabezas_apiladas(recorte, dist_media):
     if len(cabezas) < 2:
         return [(cx, cy) for cx, cy, _ in cabezas]
 
-    #Reglas musicales de un acorde
+    # Comprobar que las cabezas pueden formar un acorde
     cx_med = np.median([c[0] for c in cabezas])
     if any(abs(c[0] - cx_med) > 0.6 * d for c in cabezas):        #misma columna
         return []
@@ -366,7 +387,7 @@ def detectar_notas(candidatas, etiquetas, dist_media):
         base = {"etiqueta": etiqueta, "x": x, "y": y, "w": w, "h": h,
                 "grupo_id": None, "acorde_id": None, "recorte": recorte}
 
-        # ¿Acorde? (varias cabezas en la misma plica)
+        # Un acorde tiene varias cabezas conectadas a una misma plica
         cabezas_acorde = buscar_cabezas_apiladas(recorte, dist_media)
         if len(cabezas_acorde) >= 2:
             for lcx, lcy in cabezas_acorde:
@@ -376,7 +397,7 @@ def detectar_notas(candidatas, etiquetas, dist_media):
         if not cand["normal"]:
             continue
 
-        #Nota suelta: la cabeza sobrevive a una apertura elíptica
+        # En una nota suelta nos quedamos con la cabeza
         relleno = rellenar_huecos(recorte, dist_media)
         cabeza = cv.morphologyEx(relleno, cv.MORPH_OPEN, kernel_cabeza)
         n, _, st, centros = cv.connectedComponentsWithStats(cabeza, connectivity=8)
@@ -387,15 +408,39 @@ def detectar_notas(candidatas, etiquetas, dist_media):
         if len(cabezas_acorde) == 1:          # sin cierre: no confunde corchetes con cabeza
             cx, cy = x + cabezas_acorde[0][0], y + cabezas_acorde[0][1]
 
+        #Miramos si la cabeza esta arriba o abajo
+        margen = min(h, max(3, int(dist_media * 1.1)))
+        parte_alta = recorte[:margen]
+        parte_baja = recorte[-margen:]
+
+        tinta_alta = np.count_nonzero(parte_alta)
+        tinta_baja = np.count_nonzero(parte_baja)
+
+        if tinta_alta > 1.6*tinta_baja:
+            perfil = np.count_nonzero(parte_alta, axis=1)
+            fila= int(np.argmax(perfil))
+
+            columnas = np.where(parte_alta[fila] > 0)[0]
+
+            if columnas.size > 0:
+                nueva_y = y + fila
+
+                if abs(nueva_y - cy) > 0.7 * dist_media:
+                    cx = x + int(round(columnas.mean()))
+                    cy = nueva_y
+        
         lcx, lcy = cx - x, cy - y
         tipo = tipo_por_densidad(recorte, lcx, lcy, dist_media)
         if tipo == "negra":
-            tipo = {0: "negra", 1: "corchea"}.get(
-                contar_corchetes(recorte, lcx, lcy, dist_media), "semicorchea")
+            corchetes = contar_corchetes(recorte, lcx, lcy, dist_media)
+            if corchetes == 1:
+                tipo = "corchea"
+            elif corchetes >= 2:
+                tipo = "semicorchea"
         notas.append({**base, "cx": cx, "cy": cy, "tipo": tipo})
     return notas
 
-#8. PUNTILLOS
+# Puntillos
 def detectar_puntillos(num, etiquetas, stats, notas, usadas, dist_media):
     """Un puntillo es una mancha pequeña, redonda y maciza justo a la derecha
     de una cabeza (a la misma altura o medio espacio por encima).
@@ -430,14 +475,14 @@ def detectar_puntillos(num, etiquetas, stats, notas, usadas, dist_media):
     return puntos
 
 
-#FUNCIÓN PRINCIPAL
+# Proceso completo
 def analizar_partitura(imagen):
     """imagen: escala de grises (o BGR). Devuelve un diccionario con
     notas, pentagramas, dist_media e imágenes de cada paso"""
     if imagen.ndim == 3:
         imagen = cv.cvtColor(imagen, cv.COLOR_BGR2GRAY)
 
-    #1-3
+    # Preparar la imagen y quitar pentagramas
     _, binaria = cv.threshold(imagen, 127, 255, cv.THRESH_BINARY_INV)
     pentagramas, dist_media, grosor_linea = detectar_pentagramas(binaria)
     pentagramas = [p for p in pentagramas if len(p) == 5]
@@ -446,7 +491,7 @@ def analizar_partitura(imagen):
     d = dist_media
     mascara_borrado, sin_lineas, restaurada = eliminar_lineas(binaria, d, grosor_linea)
 
-    #4. Componentes conexas
+    # Separar los símbolos
     num, etiquetas, stats, _ = cv.connectedComponentsWithStats(restaurada, connectivity=8)
 
     #5. Silencios (antes que las notas: si no, un zigzag parece una negra)
@@ -477,31 +522,34 @@ def analizar_partitura(imagen):
         if normal or posible_acorde:
             candidatas.append({"etiqueta": i, "x": x, "y": y, "w": w, "h": h, "normal": normal})
 
-    #6-7
-    grupos = detectar_grupos(num, etiquetas, stats, pentagramas, d)
+    # Buscar notas y grupos con barras
+    grupos = detectar_grupos(num, etiquetas, stats, pentagramas, d, sin_lineas)
     notas = detectar_notas(candidatas, etiquetas, d)
     for g in grupos:
-        for cx, cy in g["cabezas"]:
+        for (cx, cy), tipo in zip(g["cabezas"], g["tipos"]):
             notas.append({"etiqueta": g["etiqueta"], "x": g["x"], "y": g["y"],
-                          "w": g["w"], "h": g["h"], "cx": cx, "cy": cy, "tipo": g["tipo"],
+                          "w": g["w"], "h": g["h"], "cx": cx, "cy": cy, "tipo": tipo,
                           "grupo_id": g["etiqueta"], "acorde_id": None, "recorte": g["recorte"]})
     notas.extend(silencios)
 
-    #8. Puntillos
+    # Puntillos
     for n in notas:
         n["puntillo"] = False
     usadas = {n["etiqueta"] for n in notas}
     puntos = detectar_puntillos(num, etiquetas, stats, notas, usadas, d)
 
-    #9. Pentagrama, orden y altura
+    # Ordenar de izquierda a derecha y calcular alturas
     for n in notas:
         n["pentagrama"] = pentagrama_mas_cercano(n["cy"], pentagramas) + 1
     notas.sort(key=lambda n: (n["pentagrama"], n["cx"]))
     for n in notas:
-        n["altura"] = "-" if n["tipo"].startswith("silencio") else \
-            calcular_altura(n["cy"], pentagramas[n["pentagrama"] - 1])
+        if n["tipo"].startswith("silencio"):
+            n["altura"] = "-"
+        else:
+            lineas = pentagramas[n["pentagrama"] - 1]
+            n["altura"] = calcular_altura(n["cy"], lineas)
 
-    #Imágenes para el Inspector
+    # Guardar imágenes intermedias para comprobar el proceso
     img_lineas = cv.cvtColor(imagen, cv.COLOR_GRAY2BGR)
     colores = [(0, 0, 255), (0, 200, 0), (255, 0, 0), (0, 200, 255)]
     for k, p in enumerate(pentagramas):
