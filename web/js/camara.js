@@ -14,6 +14,8 @@ const ScoreVisionCamara = (() => {
   const repetirBoton = document.querySelector("#recalibrar-camara");
   const mostrarMascara = document.querySelector("#mostrar-mascara");
   const mascaraCanvas = document.querySelector("#mascara-camara");
+  const marco = document.querySelector("#camara-marco");
+  const colorBoton = document.querySelector("#color-camara");
 
   const captura = document.createElement("canvas");
   const ctxCaptura = captura.getContext("2d", { willReadFrequently: true });
@@ -39,6 +41,8 @@ const ScoreVisionCamara = (() => {
   let ultimoFrame = 0;
   let errorEnFrame = false;
   let notaCerca = null;
+  let rango = { min: [90, 85, 55], max: [130, 255, 255] };
+  let aprendiendoColor = false;
 
   function mensaje(texto) {
     estadoTexto.textContent = texto;
@@ -48,34 +52,31 @@ const ScoreVisionCamara = (() => {
   function cargarOpenCV() {
     if (promesaOpenCV) return promesaOpenCV;
     promesaOpenCV = new Promise((resolve, reject) => {
+      const limite = setTimeout(() => reject(new Error("OpenCV.js tarda demasiado en cargar.")), 60000);
+      const listo = (modulo) => {
+        clearTimeout(limite);
+        if (!(modulo instanceof Promise)) delete modulo.then;
+        resolve(modulo);
+      };
       const script = document.createElement("script");
       script.src = "https://docs.opencv.org/4.x/opencv.js";
       script.async = true;
-      script.onerror = () => reject(new Error("No se pudo descargar OpenCV.js. Comprueba la conexión."));
-      script.onload = async () => {
-        try {
-          // Según la versión, window.cv puede ser un objeto o una promesa.
-          let modulo = window.cv;
-          if (modulo && typeof modulo.then === "function") modulo = await modulo;
-          if (!modulo) throw new Error("OpenCV.js no ha creado el objeto cv.");
-          if (typeof modulo.Mat === "function" && typeof modulo.cvtColor === "function") {
-            resolve(modulo);
-          } else {
-            // Compatibilidad con las compilaciones antiguas de OpenCV.js.
-            const limite = setTimeout(() => reject(new Error("OpenCV.js no se ha inicializado.")), 20000);
-            modulo.onRuntimeInitialized = () => {
-              clearTimeout(limite);
-              resolve(modulo);
-            };
-          }
-        } catch (error) {
-          reject(error);
-        }
+      script.onerror = () => {
+        clearTimeout(limite);
+        script.remove();
+        reject(new Error("No se pudo descargar OpenCV.js. Comprueba la conexión."));
+      };
+      script.onload = () => {
+        const modulo = window.cv;
+        if (!modulo) reject(new Error("OpenCV.js no ha creado el objeto cv."));
+        else if (modulo instanceof Promise) modulo.then(listo, reject);
+        else if (modulo.Mat) listo(modulo);
+        else if (typeof modulo.then === "function") modulo.then(listo);
+        else modulo.onRuntimeInitialized = () => listo(modulo);
       };
       document.head.appendChild(script);
-    });
-    // Si la descarga falla, permitimos volver a intentarla.
-    promesaOpenCV = promesaOpenCV.catch(error => {
+    }).catch(error => {
+      // Si la descarga falla, permitimos volver a intentarla.
       promesaOpenCV = null;
       throw error;
     });
@@ -132,10 +133,7 @@ const ScoreVisionCamara = (() => {
       await video.play();
       if (!abierto) return;
 
-      capa.width = video.videoWidth;
-      capa.height = video.videoHeight;
-      captura.width = Math.min(480, video.videoWidth);
-      captura.height = Math.round(captura.width * video.videoHeight / video.videoWidth);
+      ajustarVideo();
       pararBoton.hidden = false;
       iniciarBoton.hidden = true;
       reiniciarCalibracion();
@@ -143,6 +141,7 @@ const ScoreVisionCamara = (() => {
       mensaje("Cámara abierta. Cargando OpenCV.js...");
       opencv = await cargarOpenCV();
       if (abierto) {
+        colorBoton.hidden = false;
         if (puntos.length === 4) calibrar();
         else mensaje("OpenCV listo. Marca el punto " + (puntos.length + 1) + "/4: " + nombresEsquinas[puntos.length] + ".");
       }
@@ -154,6 +153,17 @@ const ScoreVisionCamara = (() => {
       abriendo = false;
       iniciarBoton.disabled = false;
     }
+  }
+
+  function ajustarVideo() {
+    if (!video.videoWidth) return;
+    if (capa.width === video.videoWidth && capa.height === video.videoHeight) return;
+    capa.width = video.videoWidth;
+    capa.height = video.videoHeight;
+    captura.width = Math.min(480, video.videoWidth);
+    captura.height = Math.round(captura.width * video.videoHeight / video.videoWidth);
+    marco.style.setProperty("--ratio", video.videoWidth / video.videoHeight);
+    if (flujo) reiniciarCalibracion();
   }
 
   function liberarH() {
@@ -171,6 +181,8 @@ const ScoreVisionCamara = (() => {
     iniciarBoton.hidden = false;
     pararBoton.hidden = true;
     repetirBoton.hidden = true;
+    colorBoton.hidden = true;
+    aprendiendoColor = false;
     puntos = [];
     marcador = null;
     notasEnVideo = [];
@@ -281,6 +293,48 @@ const ScoreVisionCamara = (() => {
     }
   }
 
+  function pedirPasoActual() {
+    if (H) mensaje("Acerca la punta azul a una nota durante medio segundo.");
+    else mensaje("Marca el punto " + (puntos.length + 1) + "/4: " + nombresEsquinas[puntos.length] + ".");
+  }
+
+  function aprenderColor(p) {
+    const cv = opencv;
+    const lado = 7;
+    const limitar = (v, max) => Math.max(0, Math.min(max, v));
+    const x = limitar(Math.round(p[0] * captura.width / video.videoWidth) - 3, captura.width - lado);
+    const y = limitar(Math.round(p[1] * captura.height / video.videoHeight) - 3, captura.height - lado);
+    ctxCaptura.drawImage(video, 0, 0, captura.width, captura.height);
+    const rgba = cv.imread(captura);
+    const zona = rgba.roi(new cv.Rect(x, y, lado, lado));
+    const rgb = new cv.Mat();
+    const hsv = new cv.Mat();
+    try {
+      cv.cvtColor(zona, rgb, cv.COLOR_RGBA2RGB);
+      cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV);
+      const [h, s, v] = cv.mean(hsv);
+      if (h < 80 || h > 145 || s < 60 || v < 40) {
+        mensaje("Ahí no veo un azul claro. Toca en el centro de la pegatina.");
+        return;
+      }
+      rango = {
+        min: [h - 12, Math.max(60, s - 70), Math.max(40, v - 80)],
+        max: [h + 12, 255, 255]
+      };
+      aprendiendoColor = false;
+      pedirPasoActual();
+    } finally {
+      zona.delete(); rgba.delete(); rgb.delete(); hsv.delete();
+    }
+  }
+
+  function dentroDePartitura(posicion) {
+    if (!H) return true;
+    const [x, y] = transformar(posicion, H);
+    const margen = 3 * cancion.dist_media;
+    return x >= -margen && x <= cancion.ancho + margen && y >= -margen && y <= cancion.alto + margen;
+  }
+
   // Máscara HSV, morfología y contornos. Todo el tracking visual está en OpenCV.
   function detectarAzul() {
     const cv = opencv;
@@ -291,8 +345,8 @@ const ScoreVisionCamara = (() => {
     const mascara = new cv.Mat();
     const contornos = new cv.MatVector();
     const jerarquia = new cv.Mat();
-    const minimo = new cv.Mat(captura.height, captura.width, cv.CV_8UC3, new cv.Scalar(90, 85, 55));
-    const maximo = new cv.Mat(captura.height, captura.width, cv.CV_8UC3, new cv.Scalar(130, 255, 255));
+    const minimo = new cv.Mat(captura.height, captura.width, cv.CV_8UC3, new cv.Scalar(...rango.min));
+    const maximo = new cv.Mat(captura.height, captura.width, cv.CV_8UC3, new cv.Scalar(...rango.max));
     const kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(5, 5));
     let mejor = null;
     try {
@@ -310,17 +364,17 @@ const ScoreVisionCamara = (() => {
         try {
           const area = cv.contourArea(c);
           if (area > areaMayor && area < mascara.rows * mascara.cols * 0.08) {
-            const momentos = cv.moments(c);
-            if (momentos.m00 > 0) {
+            const caja = cv.boundingRect(c);
+            const punta = [
+              (caja.x + caja.width / 2) * video.videoWidth / captura.width,
+              caja.y * video.videoHeight / captura.height
+            ];
+            if (dentroDePartitura(punta)) {
               areaMayor = area;
-              mejor = [momentos.m10 / momentos.m00, momentos.m01 / momentos.m00];
+              mejor = punta;
             }
           }
         } finally { c.delete(); }
-      }
-      if (mejor) {
-        mejor[0] *= video.videoWidth / captura.width;
-        mejor[1] *= video.videoHeight / captura.height;
       }
       return mejor;
     } finally {
@@ -342,7 +396,7 @@ const ScoreVisionCamara = (() => {
         } else {
           marcador = null;
         }
-        seguirDedo(marcador, ahora);
+        if (!aprendiendoColor) seguirDedo(marcador, ahora);
       } catch (error) {
         if (!errorEnFrame) {
           console.error("Error en OpenCV.js:", error);
@@ -357,34 +411,33 @@ const ScoreVisionCamara = (() => {
   function dibujar() {
     ctx.clearRect(0, 0, capa.width, capa.height);
     if (!flujo) return;
+    const k = capa.clientWidth ? capa.width / capa.clientWidth : 1;
     for (let i = 0; i < puntos.length; i++) {
       const [x, y] = puntos[i];
       ctx.fillStyle = "#ffffff";
-      ctx.beginPath(); ctx.arc(x, y, 10, 0, 2 * Math.PI); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y, 11 * k, 0, 2 * Math.PI); ctx.fill();
       ctx.fillStyle = "#1a1540";
-      ctx.font = "bold 13px sans-serif";
+      ctx.font = `bold ${13 * k}px sans-serif`;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(String(i + 1), x, y);
     }
     if (H) {
       for (const item of notasEnVideo) {
         const [x, y] = item.posicion;
-        const color = colorDe(item.nota);
-        ctx.strokeStyle = color;
+        ctx.strokeStyle = colorDe(item.nota);
         ctx.globalAlpha = 0.8;
-        ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2); ctx.stroke();
+        ctx.lineWidth = 2 * k;
+        ctx.beginPath(); ctx.arc(x, y, 7 * k, 0, Math.PI * 2); ctx.stroke();
       }
     }
     ctx.globalAlpha = 1;
     if (marcador) {
       ctx.strokeStyle = "#33f19a";
-      ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.arc(marcador[0], marcador[1], 18, 0, Math.PI * 2); ctx.stroke();
-      const nota = notaCerca;
-      if (nota) {
-        ctx.fillStyle = colorDe(nota);
-        ctx.beginPath(); ctx.arc(marcador[0], marcador[1], 7, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = 3 * k;
+      ctx.beginPath(); ctx.arc(marcador[0], marcador[1], 13 * k, 0, Math.PI * 2); ctx.stroke();
+      if (notaCerca) {
+        ctx.fillStyle = colorDe(notaCerca);
+        ctx.beginPath(); ctx.arc(marcador[0], marcador[1], 5 * k, 0, Math.PI * 2); ctx.fill();
       }
     }
   }
@@ -392,7 +445,9 @@ const ScoreVisionCamara = (() => {
   capa.addEventListener("pointerdown", evento => {
     if (!flujo) return;
     const p = enVideo(evento);
-    if (!H) {
+    if (aprendiendoColor) {
+      aprenderColor(p);
+    } else if (!H) {
       if (puntos.length < 4) {
         puntos.push(p);
         if (puntos.length === 4) calibrar();
@@ -411,6 +466,12 @@ const ScoreVisionCamara = (() => {
   iniciarBoton.addEventListener("click", encender);
   pararBoton.addEventListener("click", detener);
   repetirBoton.addEventListener("click", reiniciarCalibracion);
+  colorBoton.addEventListener("click", () => {
+    aprendiendoColor = true;
+    candidato = notaCerca = null;
+    mensaje("Pon la pegatina a la vista y tócala en el vídeo.");
+  });
+  video.addEventListener("resize", ajustarVideo);
 
   return { mostrar, ocultar, cargarCancion, actualizar, detener };
 })();

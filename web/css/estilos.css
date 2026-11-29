@@ -800,3 +800,18 @@ body[data-modo="camara"] .camara { display: block; }
   .camara-info h2 { font-size: 1.15rem; }
   .camara-botones .boton-camara { flex: 1 1 45%; }
 }
+.camara-marco {
+  width: min(100%, calc(65vh * var(--ratio, 1.78)));
+  margin: 0 auto;
+}
+
+@media (max-width: 860px) {
+  body[data-modo="camara"] :is(.lema, .panel, .ayuda, .piano-zona, .pie, .camara-info p, .contorno, .tarjeta-autor) { display: none; }
+  body[data-modo="camara"] .escenario { padding: 0 8px; }
+  body[data-modo="camara"] .camara { padding: 8px; }
+}
+
+@media (max-width: 480px) {
+  .modos { flex-wrap: nowrap; border-radius: 999px; padding: 4px; gap: 0; }
+  .modo { flex: 1 1 auto; padding: 8px 2px; font-size: 0.82rem; }
+}
