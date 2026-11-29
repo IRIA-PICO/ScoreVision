@@ -148,7 +148,6 @@ const ScoreVisionCamara = (() => {
       opencv = await cargarOpenCV();
       if (abierto) {
         colorBoton.hidden = false;
-        sonidoBoton.hidden = false;
         reiniciarCalibracion();
       }
     } catch (error) {
@@ -188,7 +187,6 @@ const ScoreVisionCamara = (() => {
     pararBoton.hidden = true;
     repetirBoton.hidden = true;
     colorBoton.hidden = true;
-    sonidoBoton.hidden = true;
     aprendiendoColor = false;
     puntos = [];
     marcador = null;
