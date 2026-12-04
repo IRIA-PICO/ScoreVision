@@ -1,0 +1,23 @@
+imagen,nivel,d,pentagramas,figuras,encontradas,falsas,altura_ok,figura_ok,todo_ok,tiempo_ms
+01-Negras basicas,basico,20.0,1/1,16,16,0,16,16,16,182.4
+02-Negras blancas y redonda,basico,20.0,1/1,9,8,0,8,8,8,80.7
+03-Corcheas unidas,basico,20.0,1/1,19,19,0,19,19,19,80.3
+04-Corcheas sueltas,basico,20.0,1/1,10,10,0,10,10,10,52.7
+05-Semicorcheas unidas,medio,20.0,1/1,20,20,0,20,20,20,63.0
+06-Semicorcheas sueltas y mixtas,medio,20.0,1/1,13,13,0,13,13,13,61.5
+07-Dos pentagramas mezcla,medio,20.0,2/2,19,18,0,18,18,18,75.2
+08-Lineas adicionales,medio,20.0,2/2,15,15,0,15,15,15,70.1
+09-Cumpleanos feliz,basico,20.0,2/2,25,25,0,25,25,25,104.6
+10-Cumpleanos feliz con puntillo,dificil,18.0,4/4,25,25,0,25,21,21,84.6
+11-Tres pentagramas mezcla,medio,16.0,3/3,57,57,0,57,57,57,121.5
+12-Cuatro pentagramas largo,medio,22.0,4/4,113,97,0,97,97,97,292.0
+13-Dificil silencios puntillos sostenidos,dificil,20.0,2/2,24,21,2,19,21,19,85.5
+14-Dificil cumpleanos escaneado,dificil,20.0,2/2,25,25,2,25,21,20,99.7
+15-Acordes,medio,20.0,2/2,36,35,0,35,32,32,54.8
+16-Acordes y melodia,dificil,20.0,2/2,20,20,0,20,20,20,52.8
+17-Bella ciao,medio,20.0,4/4,41,41,0,41,41,41,154.2
+18-Twinkle twinkle little star,basico,20.0,3/3,42,42,0,42,42,42,181.1
+19-Jingle bells,medio,20.0,4/4,54,54,0,54,54,54,209.4
+20-Himno de la alegria,medio,20.0,2/2,30,30,0,30,30,30,106.3
+21-We wish you a merry christmas,medio,20.0,3/3,30,30,0,30,30,30,120.0
+22-Frere Jacques,medio,20.0,2/2,32,32,0,32,32,32,120.6

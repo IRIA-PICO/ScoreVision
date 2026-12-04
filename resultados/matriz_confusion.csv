@@ -1,0 +1,10 @@
+real \ detectada,redonda,blanca,negra,corchea,semicorchea,silencio_blanca,silencio_negra,silencio_corchea,no detectada
+redonda,0,3,0,0,0,0,0,0,4
+blanca,0,79,0,0,0,0,0,0,0
+negra,0,0,281,0,0,0,0,0,0
+corchea,0,0,0,165,2,0,0,0,7
+semicorchea,0,0,0,6,104,0,0,0,11
+silencio_blanca,0,0,0,0,0,6,0,0,0
+silencio_negra,0,0,0,0,0,0,5,0,0
+silencio_corchea,0,0,0,0,0,0,0,2,0
+no detectada,0,0,1,3,0,0,0,0,0

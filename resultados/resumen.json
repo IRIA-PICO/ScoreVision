@@ -1,0 +1,49 @@
+{
+  "imagenes": 22,
+  "pentagramas_detectados": "49/49",
+  "figuras_gt": 675,
+  "deteccion": {
+    "precision": 0.9939117199391172,
+    "recall": 0.9674074074074074,
+    "f1": 0.9804804804804805,
+    "encontradas": 653,
+    "falsas": 4
+  },
+  "sobre_las_encontradas": {
+    "altura": 0.996937212863706,
+    "figura": 0.9831546707503829,
+    "duracion": 0.9816232771822359,
+    "puntillos": "21/22"
+  },
+  "todo_correcto_sobre_el_total": 0.9466666666666667,
+  "tiempo_ms": {
+    "media": 111.50531363885173,
+    "max": 292.00580017641187
+  },
+  "por_nivel": {
+    "basico": {
+      "figuras": 121,
+      "encontradas": 120,
+      "falsas": 0,
+      "todo_ok": 120,
+      "recall": 0.9917355371900827,
+      "todo_correcto": 0.9917355371900827
+    },
+    "medio": {
+      "figuras": 460,
+      "encontradas": 442,
+      "falsas": 0,
+      "todo_ok": 439,
+      "recall": 0.9608695652173913,
+      "todo_correcto": 0.9543478260869566
+    },
+    "dificil": {
+      "figuras": 94,
+      "encontradas": 91,
+      "falsas": 4,
+      "todo_ok": 80,
+      "recall": 0.9680851063829787,
+      "todo_correcto": 0.851063829787234
+    }
+  }
+}
